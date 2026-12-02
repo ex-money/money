@@ -2514,11 +2514,7 @@ defmodule Money do
   defp do_round_to_nearest(money, digits, increment, options) do
     rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
 
-    rounding =
-      -digits
-      |> Localize.Utils.Math.power_of_10()
-      |> Kernel.*(increment)
-      |> Decimal.from_float()
+    rounding = Decimal.new(1, increment, -digits)
 
     rounded_amount =
       money.amount

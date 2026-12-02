@@ -442,6 +442,10 @@ defmodule MoneyTest do
              Money.new(:CHF, "123.45")
   end
 
+  test "Money is rounded according to currency cash definition for HUF" do
+    assert Money.round(Money.new(:HUF, "0.01"), currency_digits: :cash) == Money.new(:HUF, 0)
+  end
+
   test "Money is rounded for historic currencies" do
     assert Money.round(Money.new(:BGN, "12.346")) == Money.new(:BGN, "12.35")
   end
