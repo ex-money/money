@@ -2,9 +2,11 @@
 
 **Note** `ex_money` 5.17.0 and later is supported on Elixir 1.12 and later versions only.
 
-## Money v6.3.2
+## Money v6.4.0
 
-This is the changelog for Money v6.3.2, not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+
+Money now requires Decimal 3.1 or later, the only versions it is tested against; Decimal 1.x and 2.x are no longer accepted.
 
 ### Bug Fixes
 

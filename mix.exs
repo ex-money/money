@@ -1,7 +1,7 @@
 defmodule Money.Mixfile do
   use Mix.Project
 
-  @version "6.3.1"
+  @version "6.4.0"
   @source_url "https://github.com/ex-money/money"
 
   def project do
@@ -121,7 +121,7 @@ defmodule Money.Mixfile do
     [
       {:localize, "~> 1.5"},
       {:digital_token, "~> 2.0", optional: true},
-      {:decimal, "~> 1.6 or ~> 2.0 or ~> 3.0"},
+      {:decimal, "~> 3.1"},
       {:phoenix_html, "~> 2.0 or ~> 3.0 or ~> 4.0", optional: true},
       {:dialyxir, "~> 1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

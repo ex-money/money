@@ -2425,14 +2425,13 @@ defmodule Money do
 
   ### Options
 
-    * `:rounding_mode` that defines how the number will be rounded.  See
-      `Decimal.Context`.  The default is `:half_even` which is also known
-      as "banker's rounding".
+  * `:rounding_mode` that defines how the number will be rounded.  See
+    `Decimal.Context`.  The default is `:half_even` which is also known
+    as "banker's rounding".
 
-    * `:currency_digits` which determines the rounding increment.
-      The valid options are `:cash`, `:accounting` and `:iso` or
-      an integer value representing the rounding factor.  The
-      default is `:iso`.
+  * `:currency_digits` which determines the rounding increment.
+    The valid options are `:cash`, `:accounting` and `:iso` or
+    a non-negative integer number of digits.  The default is `:iso`.
 
   ### Notes
 
@@ -2440,27 +2439,31 @@ defmodule Money do
 
   1. Round to the appropriate number of currency digits.
 
-  3. Apply an appropriate rounding increment.  Most currencies
+  2. Apply an appropriate rounding increment.  Most currencies
      round to the same precision as the number of decimal digits, but some
      such as `:CHF` round to a minimum such as `0.05` when its a cash
-     amount. The rounding increment is applied when the option
-     `:fractional_digits` is set to `:cash`.
+     amount, and `:HUF` to `5` with no decimal digits. The rounding
+     increment is applied when the option `:currency_digits` is set
+     to `:cash`.
 
-  3. Digital Tokens (crypto currencies) do not have formal definitions
-     of decimal digits or rounding strategies. Therefore the `money` is
-     returned unmodified.
+  Digital tokens (crypto currencies) do not have formal definitions
+  of decimal digits or rounding strategies. Therefore the `money` is
+  returned unmodified.
 
   ### Returns
 
   * a rounded `t:Money.t/0`, or
 
   * `{:error, {exception, message}}` if the money's currency cannot
-    be resolved.
+    be resolved or `:currency_digits` is invalid.
 
   ### Examples
 
       iex> Money.round Money.new("123.73", :CHF), currency_digits: :cash
       Money.new(:CHF, "123.75")
+
+      iex> Money.round Money.new("123.73", :HUF), currency_digits: :cash
+      Money.new(:HUF, "125")
 
       iex> Money.round Money.new("123.73", :CHF), currency_digits: 0
       Money.new(:CHF, "124")

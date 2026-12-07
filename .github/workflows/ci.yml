@@ -7,6 +7,10 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  # Weekly, so a new release of a dependency that breaks Money fails the
+  # dependencies job below between pushes.
+  schedule:
+    - cron: "0 6 * * 1"
 
 env:
   MIX_ENV: test
@@ -29,23 +33,23 @@ jobs:
           - elixir: "1.17.3-otp-26"
             otp: "26.2.5.21"
           - elixir: "1.17.3-otp-27"
-            otp: "27.3.4.19"
+            otp: "27.3.4.20"
           - elixir: "1.18.6-otp-26"
             otp: "26.2.5.21"
           - elixir: "1.18.6-otp-27"
-            otp: "27.3.4.19"
+            otp: "27.3.4.20"
           - elixir: "1.19.7-otp-26"
             otp: "26.2.5.21"
           - elixir: "1.19.7-otp-27"
-            otp: "27.3.4.19"
+            otp: "27.3.4.20"
           - elixir: "1.19.7-otp-28"
-            otp: "28.5.0.8"
+            otp: "28.5.0.9"
           - elixir: "1.20.5-otp-27"
-            otp: "27.3.4.19"
+            otp: "27.3.4.20"
           - elixir: "1.20.5-otp-28"
-            otp: "28.5.0.8"
+            otp: "28.5.0.9"
           - elixir: "1.20.5-otp-29"
-            otp: "29.1.2"
+            otp: "29.1.3"
             lint: true
     steps:
       - name: Checkout
@@ -114,3 +118,48 @@ jobs:
         env:
           MIX_ENV: release
         run: mix docs --warnings-as-errors
+
+  # The matrix above runs the committed mix.lock. This job resolves every
+  # dependency afresh, as a consumer adding ex_money does, so a new release
+  # of a dependency that breaks Money fails CI. The Decimal 3.1 entry holds
+  # Decimal at the floor of the requirement, so the floor stays tested.
+  dependencies:
+    name: "Dependencies: ${{ matrix.name }}"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: latest
+            elixir: "1.20.5-otp-29"
+            otp: "29.1.3"
+            decimal: ""
+          - name: Decimal 3.1
+            elixir: "1.20.5-otp-29"
+            otp: "29.1.3"
+            decimal: "~> 3.1.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+
+      - name: Resolve dependencies afresh
+        run: |
+          if [ -n "${{ matrix.decimal }}" ]; then
+            sed -i 's/{:decimal, "~> 3.1"}/{:decimal, "${{ matrix.decimal }}"}/' mix.exs
+            grep -F '{:decimal, "${{ matrix.decimal }}"}' mix.exs
+          fi
+          mix deps.unlock --all
+          mix deps.get
+          grep '"decimal"' mix.lock
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Run tests
+        run: mix test

@@ -33,7 +33,7 @@ How is this opinion expressed?
 
 7. Explicit rounding obeys the rounding rules for a given currency. The rounding rules are defined by the Unicode consortium in its CLDR repository as implemented by the hex package [localize](https://hex.pm/packages/localize). These rules define the number of fractional digits for a currency and the rounding increment where appropriate.
 
-8. Money output string formatting output using the hex package [localize](https://hex.pm/packages/localize) that correctly rounds to the appropriate number of fractional digits and to the correct rounding increment for currencies that have minimum cash increments (like the Swiss Franc and Australian Dollar)
+8. Money output string formatting output using the hex package [localize](https://hex.pm/packages/localize) that correctly rounds to the appropriate number of fractional digits and to the correct rounding increment for currencies that have minimum cash increments (like the Swiss franc and the Canadian dollar)
 
 ## Prerequisities
 
@@ -800,7 +800,7 @@ The companion package [ex_money_sql](https://hex.pm/packages/ex_money_sql) provi
 ```elixir
 def deps do
   [
-    {:ex_money, "~> 6.3"},
+    {:ex_money, "~> 6.4"},
     ...
   ]
 end
@@ -941,4 +941,4 @@ This is outside the domain of `Money`.
 
 ## License
 
-Money is released under the Apache License, Version 2.0. See [LICENSE.md](https://github.com/ex-money/money/blob/v6.3.1/LICENSE.md).
+Money is released under the Apache License, Version 2.0. See [LICENSE.md](https://github.com/ex-money/money/blob/v6.4.0/LICENSE.md).
