@@ -442,6 +442,31 @@ defmodule MoneyTest do
              Money.new(:CHF, "123.45")
   end
 
+  test "Money is rounded to a cash increment in a currency with no cash digits" do
+    assert Money.round(Money.new(:HUF, "0.01"), currency_digits: :cash) == Money.new(:HUF, "0")
+
+    assert Money.round(Money.new(:HUF, "123.73"), currency_digits: :cash) ==
+             Money.new(:HUF, "125")
+
+    assert Money.round(Money.new(:HUF, "-122.4"), currency_digits: :cash) ==
+             Money.new(:HUF, "-120")
+  end
+
+  test "Money is rounded to a cash increment wider than the last digit" do
+    assert Money.round(Money.new(:DKK, "123.73"), currency_digits: :cash) ==
+             Money.new(:DKK, "123.50")
+
+    assert Money.round(Money.new(:MRU, "123.73"), currency_digits: :cash) ==
+             Money.new(:MRU, "123.80")
+  end
+
+  test "Money.round/2 returns an error for an invalid :currency_digits" do
+    for digits <- [:bogus, -1, "2", 1.5] do
+      assert {:error, {Money.InvalidDigitsError, _message}} =
+               Money.round(Money.new(:USD, "1.234"), currency_digits: digits)
+    end
+  end
+
   test "Money is rounded for historic currencies" do
     assert Money.round(Money.new(:BGN, "12.346")) == Money.new(:BGN, "12.35")
   end

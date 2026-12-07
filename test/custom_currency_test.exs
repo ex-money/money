@@ -322,6 +322,20 @@ defmodule Money.CustomCurrencyTest do
                Money.new(:XRN2, "100.10")
     end
 
+    test "Money.round/1 applies custom :round_nearest with no digits" do
+      ensure_currency(:XRN3, name: "Round3", digits: 0, round_nearest: 5)
+
+      assert Money.round(Money.new(:XRN3, "123.73")) == Money.new(:XRN3, "125")
+      assert Money.round(Money.new(:XRN3, "122.4")) == Money.new(:XRN3, "120")
+    end
+
+    test "Money.round/2 with :cash and no cash increment rounds to the cash digits" do
+      ensure_currency(:XRN4, name: "Round4", digits: 2)
+
+      assert Money.round(Money.new(:XRN4, "123.456"), currency_digits: :cash) ==
+               Money.new(:XRN4, "123.46")
+    end
+
     test "Money.split/2 respects the custom :digits" do
       ensure_currency(:XSPL, name: "Split", digits: 4)
 

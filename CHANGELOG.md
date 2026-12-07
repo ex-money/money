@@ -2,6 +2,16 @@
 
 **Note** `ex_money` 5.17.0 and later is supported on Elixir 1.12 and later versions only.
 
+## Money v6.3.2
+
+This is the changelog for Money v6.3.2, not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+
+### Bug Fixes
+
+* `Money.round/2` rounds to a cash increment in a currency with no cash digits (`:HUF`), to a custom currency's `:round_nearest` with no digits, and with `currency_digits: :cash` in a custom currency with no cash increment, where each raised. Thanks to @RicardoMurad for the report and fix in #212.
+
+* `Money.round/2` returns `{:error, {Money.InvalidDigitsError, message}}` for an invalid `:currency_digits` where it raised `MatchError`, and keeps the currency's cash digits for an increment such as `:DKK`'s 0.50 (`"123.50"`, where it was `"123.5"`).
+
 ## Money v6.3.1
 
 This is the changelog for Money v6.3.1 released on November 18th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

@@ -2487,8 +2487,8 @@ defmodule Money do
   end
 
   defp round_to_decimal_digits(%Money{currency: code, amount: amount}, options) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
-      {:ok, rounding, _options} = digits_from_options(currency, options)
+    with {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, rounding, _options} <- digits_from_options(currency, options) do
       rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
       rounded_amount = Decimal.round(amount, rounding, rounding_mode)
       %Money{currency: code, amount: rounded_amount}
@@ -2496,8 +2496,8 @@ defmodule Money do
   end
 
   defp round_to_nearest(%Money{currency: code} = money, options) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
-      {:ok, digits, _options} = digits_from_options(currency, options)
+    with {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, digits, _options} <- digits_from_options(currency, options) do
       increment = increment_from_options(currency, options)
       do_round_to_nearest(money, digits, increment, options)
     end
@@ -2507,18 +2507,17 @@ defmodule Money do
     error
   end
 
-  defp do_round_to_nearest(money, _digits, 0, _opts) do
+  # A currency defined with `Money.Currency.new/2` and no
+  # `:cash_round_nearest` or `:round_nearest` has a `nil` increment.
+  defp do_round_to_nearest(money, _digits, increment, _opts) when increment in [0, nil] do
     money
   end
 
+  # The increment is counted in units of the last digit, so `5` with
+  # two digits is `0.05` and `5` with no digits is `5`.
   defp do_round_to_nearest(money, digits, increment, options) do
     rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
-
-    rounding =
-      -digits
-      |> Localize.Utils.Math.power_of_10()
-      |> Kernel.*(increment)
-      |> Decimal.from_float()
+    rounding = Decimal.new(1, increment, -digits)
 
     rounded_amount =
       money.amount
