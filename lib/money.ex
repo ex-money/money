@@ -2908,14 +2908,8 @@ defmodule Money do
   @spec normalize(Money.t()) :: Money.t()
   @doc since: "5.0.0"
 
-  if Code.ensure_loaded?(Decimal) and function_exported?(Decimal, :normalize, 1) do
-    def normalize(%Money{amount: amount} = money) do
-      %{money | amount: Decimal.normalize(amount)}
-    end
-  else
-    def normalize(%Money{amount: amount} = money) do
-      %{money | amount: Decimal.reduce(amount)}
-    end
+  def normalize(%Money{amount: amount} = money) do
+    %{money | amount: Decimal.normalize(amount)}
   end
 
   @deprecated "Use Money.normalize/1 instead."
@@ -3218,22 +3212,8 @@ defmodule Money do
   @doc since: "5.10.0"
   @spec integer?(Money.t()) :: boolean
 
-  if function_exported?(Decimal, :integer?, 1) do
-    def integer?(%{amount: amount}) do
-      Decimal.integer?(amount)
-    end
-  else
-    def integer?(%{amount: %Decimal{coef: :NaN}}), do: false
-    def integer?(%{amount: %Decimal{coef: :inf}}), do: false
-
-    def integer?(%{amount: %Decimal{coef: coef, exp: exp}}),
-      do: exp >= 0 or zero_after_dot?(coef, exp)
-
-    defp zero_after_dot?(coef, exp) when coef >= 10 and exp < 0,
-      do: Kernel.rem(coef, 10) == 0 and zero_after_dot?(Kernel.div(coef, 10), exp + 1)
-
-    defp zero_after_dot?(coef, exp),
-      do: coef == 0 or exp == 0
+  def integer?(%{amount: amount}) do
+    Decimal.integer?(amount)
   end
 
   @doc """
