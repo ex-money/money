@@ -124,8 +124,8 @@ defmodule MoneyTest do
     assert money.amount == Decimal.new(1234)
   end
 
-  # Localize before 1.13.1 parses "NaN" and "Inf" to a NaN or an Infinity
-  # decimal, which Money refuses as an invalid amount. Localize 1.13.1 refuses
+  # Localize before 1.14.0 parses "NaN" and "Inf" to a NaN or an Infinity
+  # decimal, which Money refuses as an invalid amount. Localize 1.14.0 refuses
   # them when parsing, so the amount is reported as unparseable instead.
   test "that creating a money with a NaN is invalid" do
     for amount <- ["NaN", "-NaN"] do
