@@ -124,24 +124,23 @@ defmodule MoneyTest do
     assert money.amount == Decimal.new(1234)
   end
 
+  # Localize before 1.13.1 parses "NaN" and "Inf" to a NaN or an Infinity
+  # decimal, which Money refuses as an invalid amount. Localize 1.13.1 refuses
+  # them when parsing, so the amount is reported as unparseable instead.
   test "that creating a money with a NaN is invalid" do
-    assert Money.new(:USD, "NaN") ==
-             {:error,
-              {Money.InvalidAmountError, "Invalid money amount. Found Decimal.new(\"NaN\")."}}
-
-    assert Money.new(:USD, "-NaN") ==
-             {:error,
-              {Money.InvalidAmountError, "Invalid money amount. Found Decimal.new(\"-NaN\")."}}
+    for amount <- ["NaN", "-NaN"] do
+      assert {:error, {exception, message}} = Money.new(:USD, amount)
+      assert exception in [Money.InvalidAmountError, Money.Invalid]
+      assert message =~ "NaN"
+    end
   end
 
   test "that creating a money with a Inf is invalid" do
-    assert Money.new(:USD, "Inf") ==
-             {:error,
-              {Money.InvalidAmountError, "Invalid money amount. Found Decimal.new(\"Infinity\")."}}
-
-    assert Money.new(:USD, "-Inf") ==
-             {:error,
-              {Money.InvalidAmountError, "Invalid money amount. Found Decimal.new(\"-Infinity\")."}}
+    for amount <- ["Inf", "-Inf"] do
+      assert {:error, {exception, message}} = Money.new(:USD, amount)
+      assert exception in [Money.InvalidAmountError, Money.Invalid]
+      assert message =~ "Inf"
+    end
   end
 
   test "that creating a money with a string amount that is invalid returns and error" do
