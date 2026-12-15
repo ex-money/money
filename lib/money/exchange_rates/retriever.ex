@@ -196,10 +196,16 @@ defmodule Money.ExchangeRates.Retriever do
   Retrieves historic exchange rates for a range of dates, or for a date
   with a named retriever, and stores them.
 
+  A range may instead run from one `t:DateTime.t/0` to another if the API
+  module implements `c:Money.ExchangeRates.historic_rates_period/2`. Rates
+  are then retrieved for each period from the one containing `from` to the
+  one containing `to`.
+
   ### Arguments
 
   * `from` and `to` are each a `t:Date.t/0` or any date-compatible map
-    or struct (`t:Calendar.date/0`) bounding the range of dates, or
+    or struct (`t:Calendar.date/0`), or each a `t:DateTime.t/0`, bounding
+    the range, or
 
   * `retriever` is the name or pid of a running retriever and the second
     argument a date or a `t:Date.Range.t/0`, as for `historic_rates/1`.
@@ -208,7 +214,7 @@ defmodule Money.ExchangeRates.Retriever do
 
   * `{:ok, rates}` with the rates retrieved for a single date, or
 
-  * a list of those results, one per date in a range, or
+  * a list of those results, one per date or period in a range, or
 
   * `{:error, {exception, message}}` if the retriever is not running or
     the rates cannot be retrieved.
@@ -219,14 +225,18 @@ defmodule Money.ExchangeRates.Retriever do
       #=> [{:ok, %{AUD: Decimal.new("1.49"), ...}}, {:ok, %{AUD: Decimal.new("1.50"), ...}}]
 
   """
-  @spec historic_rates(Calendar.date(), Calendar.date()) ::
+  @spec historic_rates(Calendar.date() | DateTime.t(), Calendar.date() | DateTime.t()) ::
           [{:ok, ExchangeRates.t()} | {:error, {module(), binary}}]
           | {:error, {module(), binary}}
   def historic_rates(from, to) when is_map(from) and is_map(to) do
     historic_rates(__MODULE__, from, to)
   end
 
-  @spec historic_rates(GenServer.server(), Calendar.date(), Calendar.date()) ::
+  @spec historic_rates(
+          GenServer.server(),
+          Calendar.date() | DateTime.t(),
+          Calendar.date() | DateTime.t()
+        ) ::
           [{:ok, ExchangeRates.t()} | {:error, {module(), binary}}]
           | {:error, {module(), binary}}
   def historic_rates(
@@ -238,11 +248,18 @@ defmodule Money.ExchangeRates.Retriever do
     historic_rates(retriever, range)
   end
 
+  def historic_rates(retriever, %DateTime{} = from, %DateTime{} = to) do
+    with {:ok, periods} <- call_retriever(retriever, {:historic_rates_periods, from, to}) do
+      for period <- periods, do: historic_rates(retriever, period)
+    end
+  end
+
   def historic_rates(_retriever, from, to)
       when is_struct(from, DateTime) or is_struct(to, DateTime) do
     {:error,
      {Money.ExchangeRateError,
-      "A range of historic rates takes dates, not #{inspect(from)}..#{inspect(to)}"}}
+      "A range of historic rates takes two dates or two DateTimes, " <>
+        "not #{inspect(from)}..#{inspect(to)}"}}
   end
 
   def historic_rates(
@@ -453,11 +470,15 @@ defmodule Money.ExchangeRates.Retriever do
   @impl true
   def handle_call({:historic_rates, %DateTime{} = datetime}, _from, state) do
     reply =
-      with {:ok, period} <- historic_rates_period(datetime, state.config) do
-        retrieve_historic_rates(period, state)
+      with {:ok, {start, _finish}} <- historic_rates_period(datetime, state.config) do
+        retrieve_historic_rates(start, state)
       end
 
     {:reply, reply, state}
+  end
+
+  def handle_call({:historic_rates_periods, from, to}, _from, state) do
+    {:reply, historic_rates_periods(from, to, state.config, []), state}
   end
 
   def handle_call({:historic_rates, date}, _from, state) do
@@ -588,21 +609,50 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   # Rates for a `DateTime` are cached under the start of the period the API
-  # module puts it in. Both moments are taken to UTC with microsecond
+  # module puts it in. All moments are taken to UTC with microsecond
   # precision, so equal instants always share one cache key. A service
   # without the callback has rates by date only: its date's rates would be
   # another moment's, so the `DateTime` is refused rather than truncated.
   defp historic_rates_period(datetime, %{api_module: api_module} = config) do
     if Code.ensure_loaded?(api_module) and
          function_exported?(api_module, :historic_rates_period, 2) do
-      case call_api_module(config, :historic_rates_period, [utc(datetime), config]) do
-        %DateTime{} = period -> {:ok, utc(period)}
-        {:error, reason} -> {:error, reason}
+      datetime = utc(datetime)
+
+      case call_api_module(config, :historic_rates_period, [datetime, config]) do
+        {%DateTime{} = start, %DateTime{} = finish} ->
+          period_containing(datetime, utc(start), utc(finish), api_module)
+
+        {:error, reason} ->
+          {:error, reason}
       end
     else
       {:error,
        {Money.ExchangeRateError,
         "#{inspect(api_module)} has historic exchange rates by date only, not for #{datetime}"}}
+    end
+  end
+
+  # A period must contain the moment it was asked for. That also makes the
+  # end of each period in a range later than the last, so a range always
+  # comes to an end.
+  defp period_containing(datetime, start, finish, api_module) do
+    if not DateTime.after?(start, datetime) and DateTime.before?(datetime, finish) do
+      {:ok, {start, finish}}
+    else
+      {:error,
+       {Money.ExchangeRateError,
+        "#{inspect(api_module)}.historic_rates_period/2 returned " <>
+          "#{start}..#{finish}, which does not contain #{datetime}"}}
+    end
+  end
+
+  defp historic_rates_periods(datetime, to, config, starts) do
+    if DateTime.after?(datetime, to) do
+      {:ok, Enum.reverse(starts)}
+    else
+      with {:ok, {start, finish}} <- historic_rates_period(datetime, config) do
+        historic_rates_periods(finish, to, config, [start | starts])
+      end
     end
   end
 

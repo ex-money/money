@@ -13,7 +13,8 @@ defmodule Money.ExchangeRatesHourlyMock do
 
   @impl true
   def historic_rates_period(datetime, _config) do
-    %{datetime | minute: 0, second: 0, microsecond: {0, 0}}
+    start = %{datetime | minute: 0, second: 0, microsecond: {0, 0}}
+    {start, DateTime.add(start, 1, :hour)}
   end
 
   @impl true

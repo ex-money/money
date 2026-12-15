@@ -652,7 +652,7 @@ As noted in the [configuration](#configuration) section, `ex_money` can preload 
 
 * `Money.ExchangeRates.historic_rates/1` is the partner function to `Money.ExchangeRates.latest_rates/0`.  It returns the exchange rates for a given date, and will return an error if no rates are available.
 
-* A service whose rates change during the day can implement the optional `c:Money.ExchangeRates.historic_rates_period/2` callback, which returns the start of the period (such as the hour) containing a `DateTime`. `Money.ExchangeRates.historic_rates/1` then also accepts a `DateTime`, and the rates for each period are retrieved and cached once. For a service without the callback a `DateTime` returns an error, since its rates are only available by date.
+* A service whose rates change during the day can implement the optional `c:Money.ExchangeRates.historic_rates_period/2` callback, which returns the period (such as the hour) containing a `DateTime`. `Money.ExchangeRates.historic_rates/1` then also accepts a `DateTime`, `Money.ExchangeRates.Retriever.historic_rates/2` a range from one `DateTime` to another, and the rates for each period are retrieved and cached once. For a service without the callback a `DateTime` returns an error, since its rates are only available by date.
 
 ### Financial Functions
 

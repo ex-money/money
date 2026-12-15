@@ -131,8 +131,8 @@ defmodule Money.ExchangeRates do
               {:ok, t() | :not_modified} | {:error, {module(), binary} | binary}
 
   @doc """
-  Invoked to return the start of the period whose historic exchange
-  rates apply at a given moment.
+  Invoked to return the period whose historic exchange rates apply
+  at a given moment.
 
   This callback is optional. A service that implements it accepts a
   `DateTime.t()` in `historic_rates/1`: its rates are requested from
@@ -143,12 +143,13 @@ defmodule Money.ExchangeRates do
 
   * `config` is an `%Money.ExchangeRates.Config{}` struct
 
-  Returns the `DateTime.t()` at which the period containing `datetime`
-  begins, such as `datetime` truncated to its hour for hourly rates.
+  Returns `{start, finish}`, the period from `start` up to but not
+  including `finish` that contains `datetime`, such as its hour for
+  hourly rates. `finish` is where the next period starts.
 
   """
   @callback historic_rates_period(DateTime.t(), config :: Money.ExchangeRates.Config.t()) ::
-              DateTime.t()
+              {start :: DateTime.t(), finish :: DateTime.t()}
 
   @doc """
   Given the default configuration, returns an updated configuration at runtime
