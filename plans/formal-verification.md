@@ -185,7 +185,7 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
 
-* [ ] **Prove R3 to R6** — the chosen neighbour, idempotence, monotonicity and tokens, over `Money.Rounding.round_decimal/4`. `round_decimal_eval` in `laws/money/rounding_lemmas/RoundingLemmas.lean` already reduces it to `(N / D + away) * increment` at exponent `-digits`, with `scaled` the amount over the increment and `away` the mode's choice, so R3 is arithmetic on `scaled` and `away`.
+* [ ] **Prove R4 to R6** — idempotence, monotonicity and tokens, over `Money.Rounding.round_decimal/4`. `rounded_exact` and `chosen_eval` in `laws/money/rounding_lemmas/RoundingLemmas.lean` give the result as the exact quotient plus the mode's choice, so R4 and R5 are arithmetic on those.
 
 * [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
 
@@ -196,6 +196,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove R3 over `round_decimal/4`** — `round_decimal_chooses_neighbour/6`: for every finite amount with exponent at most 6144, digits, increment and mode, the result is a whole number of units, equal to the amount when it is one and otherwise its lower or upper neighbour as the mode chooses, with ties broken on the amount. The specification uses the exact fraction, not the code's shortcut for tiny amounts, which `rounded_exact` shows agrees. 2026-12-15, branch `formal-verification`.
 
 * [x] **Prove R2 and R1 over `round_decimal/4`** — `round_decimal_shaped/6`: every finite amount with exponent at most 6144 and valid arguments gives `{:ok, decimal}` with the amount's sign, exponent `-digits` and a non-negative multiple of the increment; `round_decimal_refuses_large_exponents/6`: a larger exponent gives `{:error, :exponent_out_of_range}`. In `laws/money/rounding_laws_test.exs`. 2026-12-15, branch `formal-verification`.
 

@@ -358,4 +358,176 @@ theorem gt_of {a b : Int} (h : Erlang.erlang.«>/2» (.integer a) (.integer b) =
   · have : compare a b = .eq := Int.compare_eq_eq.mpr eq
     simp [Erlang.erlang.«>/2», this] at h
 
+/-! The neighbour `away/5` picks satisfies the law's `chosen?/5`: for the amount
+`q * D + r` units of `1 / D`, with `0 ≤ r < D`, the multiple `q + away` is the
+amount when `r = 0`, and otherwise its lower or upper neighbour as the mode
+chooses. One lemma per mode keeps each case analysis small. -/
+
+theorem chosen_down (s : Int) (_signed : s = 1 ∨ s = -1) (q r D : Int) (_hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "down") (.integer s) (.integer (q + away "down" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  by_cases zero : r = 0 <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+theorem chosen_up (s : Int) (_signed : s = 1 ∨ s = -1) (q r D : Int) (_hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "up") (.integer s) (.integer (q + away "up" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  by_cases zero : r = 0 <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», Int.add_mul, *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+theorem chosen_ceiling (s : Int) (signed : s = 1 ∨ s = -1) (q r D : Int) (_hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "ceiling") (.integer s) (.integer (q + away "ceiling" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  rcases signed with rfl | rfl <;> by_cases zero : r = 0 <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», Int.add_mul, *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+theorem chosen_floor (s : Int) (signed : s = 1 ∨ s = -1) (q r D : Int) (_hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "floor") (.integer s) (.integer (q + away "floor" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  rcases signed with rfl | rfl <;> by_cases zero : r = 0 <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», Int.add_mul, *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+theorem chosen_half_up (s : Int) (_signed : s = 1 ∨ s = -1) (q r D : Int) (_hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "half_up") (.integer s) (.integer (q + away "half_up" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  by_cases zero : r = 0 <;> by_cases above : D < 2 * r <;> by_cases below : 2 * r < D <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», «down_on_tie?/2»,
+      «up_on_tie?/2», Int.add_mul, *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+theorem chosen_half_down (s : Int) (_signed : s = 1 ∨ s = -1) (q r D : Int) (_hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "half_down") (.integer s) (.integer (q + away "half_down" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  by_cases zero : r = 0 <;> by_cases above : D < 2 * r <;> by_cases below : 2 * r < D <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», «down_on_tie?/2»,
+      «up_on_tie?/2», Int.add_mul, *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+set_option maxHeartbeats 1000000 in
+theorem chosen_half_even (s : Int) (_signed : s = 1 ∨ s = -1) (q r D : Int) (hq : 0 ≤ q)
+    (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom "half_even") (.integer s) (.integer (q + away "half_even" s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  have tmod := Int.tmod_eq_emod_of_nonneg (b := 2) hq
+  have tmod_next := Int.tmod_eq_emod_of_nonneg (b := 2) (show 0 ≤ q + 1 by omega)
+  rcases (by omega : q % 2 = 0 ∨ q % 2 = 1) with par | par <;>
+    by_cases zero : r = 0 <;> by_cases above : D < 2 * r <;> by_cases below : 2 * r < D <;>
+  first
+  | (exfalso; omega)
+  | (simp [away, «chosen?/5», «rounds_down?/5», «rounds_up?/5», «down_on_tie?/2»,
+      «up_on_tie?/2», Int.add_mul, *] <;>
+    (repeat' split) <;> first | rfl | (exfalso; omega) | (simp_all; done) | (simp_all; omega))
+
+theorem chosen_eval (mode : String) (named : mode ∈ modes) (s : Int) (signed : s = 1 ∨ s = -1)
+    (q r D : Int) (hq : 0 ≤ q) (hr : 0 ≤ r) (hrD : r < D) :
+    «chosen?/5» (.atom mode) (.integer s) (.integer (q + away mode s q (2 * r) D))
+      (.integer (q * D + r)) (.integer D) = .ok (.atom "true") := by
+  simp only [modes, List.mem_cons, List.not_mem_nil, or_false] at named
+  rcases named with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact chosen_down s signed q r D hq hr hrD
+  · exact chosen_half_up s signed q r D hq hr hrD
+  · exact chosen_half_even s signed q r D hq hr hrD
+  · exact chosen_ceiling s signed q r D hq hr hrD
+  · exact chosen_floor s signed q r D hq hr hrD
+  · exact chosen_half_down s signed q r D hq hr hrD
+  · exact chosen_up s signed q r D hq hr hrD
+
+/-- The law's `exact_fraction/3`: the amount over the rounding unit, exactly. -/
+def exact (c sh i : Int) : Int × Int :=
+  if 0 ≤ sh then (c * 10 ^ sh.toNat, i) else (c, i * 10 ^ (-sh).toNat)
+
+theorem exact_fraction_eval (c sh i : Int) :
+    «exact_fraction/3» (.integer c) (.integer sh) (.integer i) =
+      .ok (.tuple #[.integer (exact c sh i).1, .integer (exact c sh i).2]) := by
+  by_cases up : 0 ≤ sh
+  · obtain ⟨k, rfl⟩ := Int.eq_ofNat_of_zero_le up
+    have ge : (compare (k : Int) 0).isGE = true := by
+      by_cases zero : (k : Int) = 0
+      · rw [Int.compare_eq_eq.mpr zero]; rfl
+      · rw [Int.compare_eq_gt.mpr (by omega)]; rfl
+    simp [«exact_fraction/3», Erlang.erlang.«>=/2», integer_pow_any, ge, exact]
+  · have lt : compare sh 0 = .lt := Int.compare_eq_lt.mpr (by omega)
+    obtain ⟨k, hk⟩ : ∃ k : Nat, -sh = (k : Int) := ⟨(-sh).toNat, by omega⟩
+    have power := integer_pow_any 10 k
+    rw [← hk] at power
+    have toNat : (-sh).toNat = k := by omega
+    simp [«exact_fraction/3», Erlang.erlang.«>=/2», lt, power, exact, up, toNat]
+
+/-- The shortcut in `scaled_fraction/3` gives the quotient and the neighbour the
+exact fraction gives, so the rounded coefficient is the exact one. -/
+theorem rounded_exact (mode : String) (s c e d i : Int) (nonneg : 0 ≤ c) (positive : 0 < i) :
+    roundedCoef mode s c e d i =
+      ((exact c (e + d) i).1 / (exact c (e + d) i).2 +
+        away mode s ((exact c (e + d) i).1 / (exact c (e + d) i).2)
+          (2 * ((exact c (e + d) i).1 % (exact c (e + d) i).2)) (exact c (e + d) i).2) * i := by
+  unfold roundedCoef
+  by_cases up : 0 ≤ e + d
+  · simp [scaled, exact, up]
+  · by_cases short : 2 < -(e + d) ∧ c < 10 ^ (-(e + d) - 2).toNat
+    · obtain ⟨far, small⟩ := short
+      obtain ⟨j, hj⟩ : ∃ j : Nat, (-(e + d)).toNat = j + 2 := ⟨(-(e + d)).toNat - 2, by omega⟩
+      have lowered : (-(e + d) - 2).toNat = j := by omega
+      rw [lowered] at small
+      have unit : (10 : Int) ^ (j + 2) = 10 ^ j * 100 := by
+        rw [Int.pow_succ, Int.pow_succ, Int.mul_assoc]; rfl
+      have power : (0 : Int) < 10 ^ j := Int.pow_pos (by omega)
+      have spread : 10 ^ j * 100 ≤ i * (10 ^ j * 100) := by
+        have := Int.mul_le_mul_of_nonneg_right (show (1 : Int) ≤ i by omega)
+          (show (0 : Int) ≤ 10 ^ j * 100 by omega)
+        simpa using this
+      have below : 2 * c < i * (10 ^ j * 100) := by omega
+      have scaled_eq : scaled c (e + d) i = (min c 1, 100 * i) := by
+        simp [scaled, up, far, lowered, small]
+      have exact_eq : exact c (e + d) i = (c, i * (10 ^ j * 100)) := by
+        simp [exact, up, hj, unit]
+      rw [scaled_eq, exact_eq]
+      simp only
+      have q_short : min c 1 / (100 * i) = 0 := Int.ediv_eq_zero_of_lt (by omega) (by omega)
+      have r_short : min c 1 % (100 * i) = min c 1 := Int.emod_eq_of_lt (by omega) (by omega)
+      have q_exact : c / (i * (10 ^ j * 100)) = 0 := Int.ediv_eq_zero_of_lt nonneg (by omega)
+      have r_exact : c % (i * (10 ^ j * 100)) = c := Int.emod_eq_of_lt nonneg (by omega)
+      rw [q_short, r_short, q_exact, r_exact]
+      by_cases zero : c = 0
+      · subst zero; simp [away, Int.min_def]
+      · have t_short : 2 * min c 1 = 2 := by omega
+        have n1 : ¬ (2 : Int) = 0 := by omega
+        have n2 : ¬ 2 * c = 0 := by omega
+        have a1 : ¬ 100 * i < 2 := by omega
+        have a2 : 2 < 100 * i := by omega
+        have b1 : ¬ i * (10 ^ j * 100) < 2 * c := by omega
+        rw [t_short]
+        simp [away, n1, n2, a1, a2, b1, below]
+    · simp [scaled, exact, up, short]
+
+/-- The exact fraction has a non-negative numerator and a positive denominator. -/
+theorem exact_bounds (c sh i : Int) (nonneg : 0 ≤ c) (positive : 0 < i) :
+    0 ≤ (exact c sh i).1 ∧ 0 < (exact c sh i).2 := by
+  have ten : ∀ n : Nat, (0 : Int) < 10 ^ n := fun n => Int.pow_pos (by omega)
+  unfold exact
+  split
+  · exact ⟨Int.mul_nonneg nonneg (Int.le_of_lt (ten _)), positive⟩
+  · exact ⟨nonneg, Int.mul_pos positive (ten _)⟩
+
 end Elixir.Money.RoundingLawsTest
