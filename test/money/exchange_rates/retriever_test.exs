@@ -39,8 +39,9 @@ defmodule Money.ExchangeRates.RetrieverTest do
     def store_historic_rates(_rates, _date), do: :ok
   end
 
-  # An API module whose periods are empty, so none contains the moment it
-  # was asked for. Without a check, a range would never reach its end.
+  # A `Money.ExchangeRates` implementation whose periods are empty, so none
+  # contains the moment it was asked for, to prove that a range of `DateTime`s
+  # returns an error rather than never reaching its end.
   defmodule EmptyPeriodMock do
     @moduledoc false
     @behaviour Money.ExchangeRates
@@ -226,7 +227,7 @@ defmodule Money.ExchangeRates.RetrieverTest do
     end
   end
 
-  describe "historic_rates/2 with a DateTime" do
+  describe "historic_rates/2 and historic_rates/3 with DateTimes" do
     setup do
       config = %{
         Money.ExchangeRates.default_config()

@@ -71,7 +71,7 @@ defmodule Money.ExchangeRates.Cache do
   @doc """
   Retrieve the exchange rates for a given
   date, or for the period starting at a given
-  `DateTime` (see `c:Money.ExchangeRates.historic_rates_period/2`).
+  `DateTime`.
   """
   @callback historic_rates(cache(), Date.t() | DateTime.t()) ::
               {:ok, ExchangeRates.t()} | {:error, {module(), String.t()}}

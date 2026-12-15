@@ -1,10 +1,9 @@
+# A `Money.ExchangeRates` implementation with historic rates by the hour. It
+# reports each request to the process in `retriever_options.test_pid`, and its
+# USD rate is the hour, so the rates of different periods can be told apart.
 defmodule Money.ExchangeRatesHourlyMock do
   @moduledoc false
   @behaviour Money.ExchangeRates
-
-  # Historic rates by the hour. Each request is reported to the process in
-  # `retriever_options.test_pid`, and the USD rate is the hour, so rates for
-  # different periods can be told apart.
 
   @impl true
   def get_latest_rates(_config) do

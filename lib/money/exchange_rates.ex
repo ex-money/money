@@ -135,8 +135,9 @@ defmodule Money.ExchangeRates do
   at a given moment.
 
   This callback is optional. A service that implements it accepts a
-  `DateTime.t()` in `historic_rates/1`: its rates are requested from
-  `c:get_historic_rates/2` with the start of the period and cached for
+  `DateTime.t()` in `historic_rates/1`, and a range of them in
+  `Money.ExchangeRates.Retriever.historic_rates/2`: its rates are requested
+  from `c:get_historic_rates/2` with the start of each period and cached for
   the whole period. Without it, historic rates are available by date only.
 
   * `datetime` is a `DateTime.t()` in UTC

@@ -611,8 +611,9 @@ defmodule Money.ExchangeRates.Retriever do
   # Rates for a `DateTime` are cached under the start of the period the API
   # module puts it in. All moments are taken to UTC with microsecond
   # precision, so equal instants always share one cache key. A service
-  # without the callback has rates by date only: its date's rates would be
-  # another moment's, so the `DateTime` is refused rather than truncated.
+  # without the callback has rates by date only, and a date's rates are not
+  # those of a moment within it, so the `DateTime` is refused rather than
+  # truncated to its date.
   defp historic_rates_period(datetime, %{api_module: api_module} = config) do
     if Code.ensure_loaded?(api_module) and
          function_exported?(api_module, :historic_rates_period, 2) do
