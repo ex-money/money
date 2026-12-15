@@ -185,7 +185,7 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
 
-* [ ] **Prove R4 to R6** — idempotence, monotonicity and tokens, over `Money.Rounding.round_decimal/4`. `rounded_exact` and `chosen_eval` in `laws/money/rounding_lemmas/RoundingLemmas.lean` give the result as the exact quotient plus the mode's choice, so R4 and R5 are arithmetic on those.
+* [ ] **Prove R6** — a digital token's amount is returned unchanged. This is the first clause of `Money.round/2` (a nine-byte binary currency), which never reaches `Money.Rounding.round_decimal/4`, so the law is over `Money.round/2` itself, or over that clause extracted, if Lynx cannot translate the rest of `round/2`.
 
 * [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
 
@@ -196,6 +196,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove R4 and R5 over `round_decimal/4`** — `round_decimal_idempotent/6`: a rounded amount rounds to itself. `round_decimal_monotone/9`: for two amounts at any exponents, compared at the lower one, the first rounds to at most the second, in every mode; `rounded_rescaled` shows rounding depends only on the amount's value (1.5 and 1.50 round alike). 2026-12-15, branch `formal-verification`.
 
 * [x] **Prove R3 over `round_decimal/4`** — `round_decimal_chooses_neighbour/6`: for every finite amount with exponent at most 6144, digits, increment and mode, the result is a whole number of units, equal to the amount when it is one and otherwise its lower or upper neighbour as the mode chooses, with ties broken on the amount. The specification uses the exact fraction, not the code's shortcut for tiny amounts, which `rounded_exact` shows agrees. 2026-12-15, branch `formal-verification`.
 
