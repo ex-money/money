@@ -15,11 +15,12 @@ defmodule Money.ExchangeRates.Callback do
   @callback latest_rates_retrieved(%{}, DateTime.t()) :: :ok
 
   @doc """
-  Invoked after historic exchange rates for a given date have been successfully
-  retrieved. Use this callback to perform any desired side effects such as
-  persisting rates to a database.
+  Invoked after historic exchange rates for a given date, or for the period
+  starting at a given `DateTime`, have been successfully retrieved. Use this
+  callback to perform any desired side effects such as persisting rates to
+  a database.
   """
-  @callback historic_rates_retrieved(%{}, Date.t()) :: :ok
+  @callback historic_rates_retrieved(%{}, Date.t() | DateTime.t()) :: :ok
 
   @doc """
   Invoked when the latest exchange rates are retrieved. This default
@@ -68,7 +69,7 @@ defmodule Money.ExchangeRates.Callback do
       :ok
 
   """
-  @spec historic_rates_retrieved(%{}, Date.t()) :: :ok
+  @spec historic_rates_retrieved(%{}, Date.t() | DateTime.t()) :: :ok
   def historic_rates_retrieved(_rates, _date) do
     :ok
   end

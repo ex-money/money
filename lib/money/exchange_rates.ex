@@ -118,7 +118,8 @@ defmodule Money.ExchangeRates do
   Invoked to return the historic exchange rates from the configured
   exchange rate retrieval service.
 
-  * `date` is a `Date.t()` used to identify the date for which rates are requested
+  * `date` is a `Date.t()` used to identify the date for which rates are requested,
+    or a `DateTime.t()` that starts a period returned by `c:historic_rates_period/2`
 
   * `config` is an `%Money.ExchangeRates.Config{}` struct
 
@@ -126,8 +127,28 @@ defmodule Money.ExchangeRates do
   rates are unchanged since the last retrieval, or `{:error, reason}`.
 
   """
-  @callback get_historic_rates(Date.t(), config :: Money.ExchangeRates.Config.t()) ::
+  @callback get_historic_rates(Date.t() | DateTime.t(), config :: Money.ExchangeRates.Config.t()) ::
               {:ok, t() | :not_modified} | {:error, {module(), binary} | binary}
+
+  @doc """
+  Invoked to return the start of the period whose historic exchange
+  rates apply at a given moment.
+
+  This callback is optional. A service that implements it accepts a
+  `DateTime.t()` in `historic_rates/1`: its rates are requested from
+  `c:get_historic_rates/2` with the start of the period and cached for
+  the whole period. Without it, historic rates are available by date only.
+
+  * `datetime` is a `DateTime.t()` in UTC
+
+  * `config` is an `%Money.ExchangeRates.Config{}` struct
+
+  Returns the `DateTime.t()` at which the period containing `datetime`
+  begins, such as `datetime` truncated to its hour for hourly rates.
+
+  """
+  @callback historic_rates_period(DateTime.t(), config :: Money.ExchangeRates.Config.t()) ::
+              DateTime.t()
 
   @doc """
   Given the default configuration, returns an updated configuration at runtime
@@ -144,7 +165,7 @@ defmodule Money.ExchangeRates do
 
   """
   @callback init(config :: Money.ExchangeRates.Config.t()) :: Money.ExchangeRates.Config.t()
-  @optional_callbacks init: 1
+  @optional_callbacks init: 1, historic_rates_period: 2
 
   alias Money.ExchangeRates.Retriever
 
@@ -284,8 +305,9 @@ defmodule Money.ExchangeRates do
   ### Arguments
 
   * `date` is a `t:Date.t/0` or any date-compatible map or struct
-    (`t:Calendar.date/0`) in the `Calendar.ISO` calendar, or a
-    `t:Date.Range.t/0`.
+    (`t:Calendar.date/0`) in the `Calendar.ISO` calendar, a
+    `t:Date.Range.t/0`, or a `t:DateTime.t/0` if the configured API
+    module implements `c:historic_rates_period/2`.
 
   ### Returns
 
@@ -302,7 +324,8 @@ defmodule Money.ExchangeRates do
       #=> {:ok, %{AUD: Decimal.new("1.49"), EUR: Decimal.new("0.96"), USD: Decimal.new("1"), ...}}
 
   """
-  @spec historic_rates(Calendar.date()) :: {:ok, t()} | {:error, {module(), binary}}
+  @spec historic_rates(Calendar.date() | DateTime.t()) ::
+          {:ok, t()} | {:error, {module(), binary}}
   @spec historic_rates(Date.Range.t()) ::
           [{:ok, t()} | {:error, {module(), binary}}] | {:error, {module(), binary}}
   def historic_rates(date) do

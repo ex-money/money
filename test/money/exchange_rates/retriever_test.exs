@@ -132,6 +132,14 @@ defmodule Money.ExchangeRates.RetrieverTest do
 
       assert message =~ "is not a valid date"
     end
+
+    test "returns an error for a DateTime when the API module has historic rates by date only" do
+      assert Retriever.historic_rates(~U[2017-01-01 10:42:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "Money.ExchangeRatesMock has historic exchange rates by date only, " <>
+                   "not for 2017-01-01 10:42:00Z"}}
+    end
   end
 
   describe "historic_rates/2" do
@@ -183,6 +191,87 @@ defmodule Money.ExchangeRates.RetrieverTest do
                Retriever.historic_rates(~N[2017-01-01 00:00:00], %{year: 2017, month: 13, day: 1})
 
       assert message =~ "is not a valid date"
+    end
+
+    test "returns an error rather than a range of dates for DateTimes" do
+      assert Retriever.historic_rates(~U[2017-01-01 10:00:00Z], ~U[2017-01-02 10:00:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "A range of historic rates takes dates, not " <>
+                   "~U[2017-01-01 10:00:00Z]..~U[2017-01-02 10:00:00Z]"}}
+    end
+  end
+
+  describe "historic_rates/2 with a DateTime" do
+    setup do
+      config = %{
+        Money.ExchangeRates.default_config()
+        | api_module: Money.ExchangeRatesHourlyMock,
+          callback_module: Money.ExchangeRatesCallbackMock,
+          retriever_options: %{test_pid: self()}
+      }
+
+      {name, pid} = start_named(config)
+      {:ok, name: name, pid: pid}
+    end
+
+    test "retrieves the rates for the period containing it", %{name: name} do
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z]) ==
+               {:ok, %{AUD: Decimal.new("0.5"), EUR: Decimal.new("1.1"), USD: Decimal.new(10)}}
+
+      assert_received {:get_historic_rates, ~U[2017-01-01 10:00:00.000000Z]}
+    end
+
+    test "answers another moment of the same period from the cache", %{name: name} do
+      assert {:ok, rates} = Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z])
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:59:59.999999Z]) == {:ok, rates}
+
+      assert_received {:get_historic_rates, _period}
+      refute_received {:get_historic_rates, _period}
+    end
+
+    test "retrieves each period once", %{name: name} do
+      assert {:ok, %{USD: ten}} = Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z])
+      assert {:ok, %{USD: eleven}} = Retriever.historic_rates(name, ~U[2017-01-01 11:05:00Z])
+
+      assert {ten, eleven} == {Decimal.new(10), Decimal.new(11)}
+      assert_received {:get_historic_rates, ~U[2017-01-01 10:00:00.000000Z]}
+      assert_received {:get_historic_rates, ~U[2017-01-01 11:00:00.000000Z]}
+    end
+
+    test "places a DateTime in another time zone by its UTC moment", %{name: name} do
+      paris = %DateTime{
+        ~U[2017-01-01 11:42:00Z]
+        | hour: 12,
+          time_zone: "Europe/Paris",
+          zone_abbr: "CET",
+          utc_offset: 3600
+      }
+
+      assert {:ok, %{USD: usd}} = Retriever.historic_rates(name, paris)
+      assert usd == Decimal.new(11)
+      assert_received {:get_historic_rates, ~U[2017-01-01 11:00:00.000000Z]}
+    end
+
+    test "passes the period to the historic_rates_retrieved callback", %{name: name, pid: pid} do
+      Code.ensure_loaded!(Money.ExchangeRatesCallbackMock)
+      :erlang.trace_pattern({Money.ExchangeRatesCallbackMock, :_, :_}, true, [:local])
+      :erlang.trace(pid, true, [:call])
+
+      on_exit(fn ->
+        :erlang.trace_pattern({Money.ExchangeRatesCallbackMock, :_, :_}, false, [:local])
+      end)
+
+      assert {:ok, _rates} = Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z])
+
+      assert_receive {:trace, ^pid, :call,
+                      {Money.ExchangeRatesCallbackMock, :historic_rates_retrieved,
+                       [_rates, ~U[2017-01-01 10:00:00.000000Z]]}}
+    end
+
+    test "still retrieves the rates for a Date by date", %{name: name} do
+      assert {:ok, _rates} = Retriever.historic_rates(name, ~D[2017-01-01])
+      assert_received {:get_historic_rates, ~D[2017-01-01]}
     end
   end
 

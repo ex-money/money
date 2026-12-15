@@ -70,13 +70,14 @@ defmodule Money.ExchangeRates.Cache do
 
   @doc """
   Retrieve the exchange rates for a given
-  date.
+  date, or for the period starting at a given
+  `DateTime` (see `c:Money.ExchangeRates.historic_rates_period/2`).
   """
-  @callback historic_rates(cache(), Date.t()) ::
+  @callback historic_rates(cache(), Date.t() | DateTime.t()) ::
               {:ok, ExchangeRates.t()} | {:error, {module(), String.t()}}
 
   @doc deprecated: "Use historic_rates/2 instead"
-  @callback historic_rates(Date.t()) ::
+  @callback historic_rates(Date.t() | DateTime.t()) ::
               {:ok, ExchangeRates.t()} | {:error, {module(), String.t()}}
 
   @doc """
@@ -97,12 +98,13 @@ defmodule Money.ExchangeRates.Cache do
 
   @doc """
   Store the historic exchange rates for a given
-  date in the cache.
+  date, or for the period starting at a given
+  `DateTime`, in the cache.
   """
-  @callback store_historic_rates(cache(), ExchangeRates.t(), Date.t()) :: :ok
+  @callback store_historic_rates(cache(), ExchangeRates.t(), Date.t() | DateTime.t()) :: :ok
 
   @doc deprecated: "Use store_historic_rates/3 instead"
-  @callback store_historic_rates(ExchangeRates.t(), Date.t()) :: :ok
+  @callback store_historic_rates(ExchangeRates.t(), Date.t() | DateTime.t()) :: :ok
 
   # Every callback is optional: an implementation provides *either* the current
   # cache-aware arities *or* the deprecated module-wide arities, and the
