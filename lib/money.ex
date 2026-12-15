@@ -2500,8 +2500,10 @@ defmodule Money do
 
   * a list of `t:Money.t/0` whose sum equals the original amount, or
 
-  * `{:error, {exception, message}}` if the money's currency cannot
-    be resolved.
+  * `{:error, {exception, message}}` if the money cannot be rounded
+    (its currency cannot be resolved or its amount is infinite), an
+    option is invalid for `Money.round/2`, or the arithmetic fails in
+    the caller's `Decimal.Context`.
 
   ### Examples
 
@@ -2529,36 +2531,58 @@ defmodule Money do
     # resolved (for example a runtime-registered custom currency that is no
     # longer in the store). Propagate it rather than crashing in the
     # arithmetic below.
-    with %Money{} = rounded <- round(amount) do
-      {shares, _, _} = recurse_spread(portions, spread_zero(h), rounded, options)
+    with %Money{} = rounded <- round(amount),
+         {:ok, {shares, _remaining, _total}} <-
+           recurse_spread(portions, spread_zero(h), rounded, options) do
       shares
     end
   end
 
   def spread(_, _, _), do: raise("Amount to spread must be Money.t()")
 
-  defp recurse_spread([], total, amount, _opts), do: {[], amount, total}
-
-  defp recurse_spread([head | tail], curr_sum, amount, options) do
-    partial_sum = spread_sum(head, curr_sum)
-    {shares, remaining, total} = recurse_spread(tail, partial_sum, amount, options)
-
-    proportion_remaining = prop_remaining(curr_sum, total)
-    unrounded_now_remaining = mult!(amount, proportion_remaining)
-
-    share = sub!(remaining, unrounded_now_remaining) |> round(options)
-    now_remaining = sub!(remaining, share)
-
-    {[share | shares], now_remaining, total}
+  # Returns `{:ok, {shares, remaining, total}}`, or the first error that
+  # rounding a share (invalid options) or the arithmetic (a trap in the
+  # caller's `Decimal.Context`) gives.
+  defp recurse_spread([], total, amount, _options) do
+    {:ok, {[], amount, total}}
   end
 
-  defp prop_remaining(%Money{} = partial_sum, total),
-    do: Decimal.div(to_decimal(partial_sum), to_decimal(total))
+  defp recurse_spread([head | tail], curr_sum, amount, options) do
+    with {:ok, partial_sum} <- spread_sum(head, curr_sum),
+         {:ok, {shares, remaining, total}} <- recurse_spread(tail, partial_sum, amount, options),
+         {:ok, share, now_remaining} <- spread_share(curr_sum, total, amount, remaining, options) do
+      {:ok, {[share | shares], now_remaining, total}}
+    end
+  end
 
-  defp prop_remaining(partial_sum, total), do: partial_sum / total
+  defp spread_share(curr_sum, total, amount, remaining, options) do
+    with {:ok, proportion_remaining} <- prop_remaining(curr_sum, total),
+         {:ok, unrounded_now_remaining} <- mult(amount, proportion_remaining),
+         {:ok, unrounded_share} <- sub(remaining, unrounded_now_remaining),
+         %Money{} = share <- round(unrounded_share, options),
+         {:ok, now_remaining} <- sub(remaining, share) do
+      {:ok, share, now_remaining}
+    end
+  end
 
-  defp spread_sum(%Money{} = head, sum), do: add!(head, sum)
-  defp spread_sum(head, sum), do: head + sum
+  defp prop_remaining(%Money{} = partial_sum, total) do
+    decimal_result(
+      fn -> Decimal.div(to_decimal(partial_sum), to_decimal(total)) end,
+      "Cannot spread money"
+    )
+  end
+
+  defp prop_remaining(partial_sum, total) do
+    {:ok, partial_sum / total}
+  end
+
+  defp spread_sum(%Money{} = head, sum) do
+    add(head, sum)
+  end
+
+  defp spread_sum(head, sum) do
+    {:ok, head + sum}
+  end
 
   defp spread_zero(%Money{} = head), do: zero(head)
   defp spread_zero(_head), do: 0

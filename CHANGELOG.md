@@ -20,6 +20,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.add/2`, `Money.sub/2` and `Money.mult/2` return `{:error, {exception, message}}` where they raised: for a value that is not a money, an amount that is not a `Decimal`, and an operation Decimal refuses (±Infinity less ±Infinity) or the caller's context traps.
 
+* `Money.spread/3` returns the error `Money.round/2` gives for an invalid `:rounding_mode`, `:currency_digits` or options list, and the error an operation gives in the caller's `Decimal.Context`, where it raised.
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

@@ -15,4 +15,47 @@ defmodule MoneySpreadIntegerTest do
       assert Money.equal?(sum, amount)
     end
   end
+
+  # The errors apply to every kind of portions, not only an integer.
+  @portions [3, [2, 1], [Money.new(:USD, 2), Money.new(:USD, 1)]]
+
+  test "Money.spread/3 returns the error Money.round/2 gives for invalid options" do
+    money = Money.new(:USD, 10)
+
+    for portions <- @portions do
+      assert {:error, {ArgumentError, "Invalid :rounding_mode. Found :sideways"}} =
+               Money.spread(money, portions, rounding_mode: :sideways)
+
+      assert {:error, {Money.InvalidDigitsError, _message}} =
+               Money.spread(money, portions, currency_digits: :bogus)
+
+      assert {:error, {ArgumentError, "Invalid options. Found :bogus"}} =
+               Money.spread(money, portions, :bogus)
+    end
+  end
+
+  test "Money.spread/3 returns the error the arithmetic gives" do
+    task =
+      Task.async(fn ->
+        Decimal.Context.set(%Decimal.Context{precision: 3, traps: [:rounded]})
+
+        for portions <- @portions do
+          Money.spread(Money.new(:USD, "1234"), portions)
+        end
+      end)
+
+    for result <- Task.await(task) do
+      assert {:error, {ArgumentError, "Cannot " <> _}} = result
+    end
+  end
+
+  test "Money.spread/3 returns the error for an amount that cannot be rounded" do
+    for portions <- @portions do
+      assert {:error, {Money.UnknownCurrencyError, _message}} =
+               Money.spread(%Money{currency: :XQQ, amount: Decimal.new(1)}, portions)
+
+      assert {:error, {Money.InvalidAmountError, "Cannot round an infinite amount"}} =
+               Money.spread(%Money{currency: :USD, amount: Decimal.new("Infinity")}, portions)
+    end
+  end
 end

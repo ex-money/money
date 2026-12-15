@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2`, `split/3`, `put_fraction/2` and arithmetic defects are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and `spread/3`'s rounding errors are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -43,7 +43,7 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2`, `split/3`, `put_fraction/2` and arithmetic defects are fixed for 6.4.1.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and `spread/3`'s rounding errors are fixed for 6.4.1; `spread/3`'s portions are not yet validated.
 
 ### `Money.round/2`
 
@@ -58,6 +58,12 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 * **The remainder's sign is not defined for a negative money** — `split(USD -100, 3)` gives a remainder of -0.01 and `split(USD -200, 3)` gives +0.01. The retry with `:down` runs only when the remainder is negative, which for a negative money changes nothing. Fixed for 6.4.1 (Kip, 2026-12-15): the retry runs when the remainder's sign is the opposite of the money's, so the remainder always takes the money's sign.
 
 * **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`. Fixed for 6.4.1: the error from `round/2` is returned, and the `@spec` names it.
+
+### `Money.spread/3`
+
+* **A share's rounding error raises** — `spread/3` piped `round/2` for each share into `sub!/2`, so an invalid `:rounding_mode`, `:currency_digits` or options list raised `Money.Invalid`, and a trap in the caller's context raised from `mult!/2`, `add!/2` or `Decimal.div/2`. Fixed for 6.4.1: every share's rounding and arithmetic error is returned as `{:error, …}`.
+
+* **Portions are not validated** — 0, a negative count or `[]` raise `RuntimeError` ("Amount to spread must be Money.t()") or `FunctionClauseError`; portions summing to zero (`[0, 0]`, `[1, -1]`) and non-numeric portions raise `ArithmeticError`; a number after a money raises; an amount that is not a money raises `RuntimeError`; and `spread([], …)` returns `[]`. Not fixed.
 
 ### Arithmetic
 
@@ -187,7 +193,11 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
+* [ ] **Validate `spread/3`'s portions** — return `{:error, …}` for a count below 1, an empty list, portions summing to zero, mixed or non-numeric portions and an amount that is not a money.
+
 ### Done
+
+* [x] **Return `spread/3`'s rounding and arithmetic errors** — an invalid option for `round/2` or a trap in the caller's context returns `{:error, …}` for every kind of portions. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the `add/2`, `sub/2` and `mult/2` totality defects** — a value that is not a money, a non-`Decimal` amount and an operation Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
