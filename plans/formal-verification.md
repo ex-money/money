@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying" and are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding is fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -43,11 +43,11 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. None is fixed here.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. Only the double rounding is fixed so far.
 
 ### `Money.round/2`
 
-* **Cash rounding rounds twice** — the amount is first rounded to the cash digits and then to the increment, so the increment step sees a value that may already sit on its tie. For an even increment (DKK 0.50, MRU 0.20, or a custom currency with `cash_round_nearest: 10`) the result is not the nearest multiple: DKK 1.749 gives 2.00 where 1.50 is nearer, DKK 1.251 gives 1.00 with the default `:half_even` where 1.50 is nearer, MRU 0.299 gives 0.40 where 0.20 is nearer, and MRU 0.101 gives 0.00. Odd increments (CAD, CHF, HUF) are not affected, because a value at their digits can never be a tie. The moduledoc describes the two steps, so this needs Kip's decision on what cash rounding promises before it is fixed.
+* **Cash rounding rounds twice** — the amount is first rounded to the cash digits and then to the increment, so the increment step sees a value that may already sit on its tie. For an even increment (DKK 0.50, MRU 0.20, or a custom currency with `cash_round_nearest: 10`) the result is not the nearest multiple: DKK 1.749 gives 2.00 where 1.50 is nearer, DKK 1.251 gives 1.00 with the default `:half_even` where 1.50 is nearer, MRU 0.299 gives 0.40 where 0.20 is nearer, and MRU 0.101 gives 0.00. Odd increments (CAD, CHF, HUF) are not affected, because a value at their digits can never be a tie. Fixed for 6.4.1 (Kip, 2026-12-15): the amount is rounded once, straight to the multiple of the increment, with integer arithmetic; an exhaustive test over every CLDR cash currency, several custom increments and all seven rounding modes checks it against an exact rational reference.
 
 * **It raises on inputs it accepts** — an unknown `:rounding_mode` raises `FunctionClauseError` from `Decimal.increment?/5`, a `:currency_digits` integer outside Decimal's exponent range (7000) raises `Decimal.Error`, ±Infinity raises `Decimal.Error`, and an amount wider than 34 digits raises `Decimal.Error` ("result has more digits than the precision"). The `@spec` promises a money or `{:error, …}`.
 
@@ -93,7 +93,7 @@ Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under o
 
 * **R2, digits kept** — the result's exponent is exactly `-d` (DKK cash 123.50 is "123.50", the 6.4.0 decision), and its currency is the input's.
 
-* **R3, the chosen neighbour** — the result is a multiple of `u`, and it is the lower or the upper neighbouring multiple of the amount itself as the mode chooses, with ties decided on the amount. This fails today for even increments (above).
+* **R3, the chosen neighbour** — the result is a multiple of `u`, and it is the lower or the upper neighbouring multiple of the amount itself as the mode chooses, with ties decided on the amount. This failed for even increments before 6.4.1 (above).
 
 * **R4, idempotence** — `R(R(m, c, o), c, o) = R(m, c, o)`.
 
@@ -105,7 +105,7 @@ Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under o
 
 * **A pure core that takes the currency** — `Money.round/2` reads the currency with `Money.Currency.currency_for_code/1`, which a law cannot reach (see "Limits"). Move the rounding into public `@doc false` functions that take the `%Localize.Currency{}` struct, for example `Money.Rounding.round(amount, currency, options)`, and keep `Money.round/2` as the lookup followed by that call. The core returns its errors as data (`{:error, {:invalid_digits, value}}`) and the wrapper builds the message, because a message built with `inspect/1` must be cut off and an error branch that reaches it cannot be proven.
 
-* **Round once to the increment** — computing the nearest multiple of `u` from the coefficient and exponent with integer arithmetic fixes the double rounding, keeps Decimal's context out of the core, and gives a proof that is integer division and `omega`. Localize did exactly this: `Localize.Utils.Decimal.round_to_increment/3` is proven there (`increment_chooses_multiple/6`, committed `37fb0147` on Localize's `formal-verification` branch), but it is not in any released Localize. Money can either call it once released, which needs a Localize floor above today's `~> 1.5`, or carry its own integer implementation and its own proof. That is Kip's decision.
+* **Round once to the increment** — done for 6.4.1: the private `round_amount/4` divides the coefficient by the increment with integers and lets `Decimal.round/3` choose the neighbour from a two-place stand-in for the quotient (sign, parity, fraction against one half), so the division is exact and needs no Decimal context. A law over it is integer division and `omega`, as Localize's `increment_chooses_multiple/6` for `Localize.Utils.Decimal.round_to_increment/3` (committed `37fb0147` on Localize's `formal-verification` branch, in no released Localize) shows. Whether Money keeps its own implementation and proof or later calls Localize's, which needs a Localize floor above `~> 1.5`, is Kip's decision.
 
 * **Invariant predicate and data test** — `Money.Rounding.currency_shaped?/1` (digits, cash digits and ISO digits are non-negative integers or `nil` where CLDR allows it, increments are non-negative integers or `nil`), with an ExUnit test that runs it over `Localize.Currency.known_currency_codes/0` and over currencies built with `Money.Currency.new/2`.
 
@@ -171,8 +171,6 @@ The spike set this up on this branch, following Localize:
 
 ## Tasks
 
-* [ ] **Decide the cash rounding contract** — whether `Money.round/2` with `:cash` gives the nearest multiple of the increment to the amount as given (fixing DKK and MRU), or keeps the documented two steps. Decides whether R3 is a law or a defect report.
-
 * [ ] **Decide Money's Decimal context** — whether Money's arithmetic and rounding pin their own `Decimal.Context` or follow the caller's, as they do today.
 
 * [ ] **Decide the split contract** — the sign of a negative money's remainder, and an error or a raise for zero parts and an unknown currency.
@@ -190,6 +188,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
 
 ### Done
+
+* [x] **Fix the cash rounding double rounding** — Kip chose the nearest multiple to the amount as given, so R3 is a law; `Money.round/2` rounds once with integer arithmetic, checked exhaustively against an exact reference in `test/money_test.exs` and `test/custom_currency_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Add the `laws` CI job** — on the lint toolchain, Elan from `lean-toolchain` through `leanprover/lean-action`, `deps` and `_build` cached under a key naming Lean, Elixir and OTP. 2026-12-15, branch `formal-verification`.
 

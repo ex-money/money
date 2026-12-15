@@ -329,6 +329,44 @@ defmodule Money.CustomCurrencyTest do
       assert Money.round(Money.new(:XRN3, "122.4")) == Money.new(:XRN3, "120")
     end
 
+    # Increments that are even, odd, one, and do not divide a power of
+    # ten, as cash and as `:round_nearest`, at zero to three digits and
+    # with an integer `:currency_digits`. The result is the multiple the
+    # mode chooses for the amount itself, with the digits kept.
+    test "Money.round/2 rounds once to the nearest multiple of a custom increment" do
+      ensure_currency(:XRI1, name: "Inc1", digits: 2, cash_round_nearest: 10)
+      ensure_currency(:XRI2, name: "Inc2", digits: 2, cash_round_nearest: 3)
+      ensure_currency(:XRI3, name: "Inc3", digits: 0, cash_round_nearest: 25)
+      ensure_currency(:XRI4, name: "Inc4", digits: 3, cash_round_nearest: 1)
+      ensure_currency(:XRI5, name: "Inc5", digits: 2, round_nearest: 20)
+
+      cases = [
+        {:XRI1, :cash, 2, 10},
+        {:XRI2, :cash, 2, 3},
+        {:XRI3, :cash, 0, 25},
+        {:XRI4, :cash, 3, 1},
+        {:XRI5, :iso, 2, 20},
+        {:XRI5, 1, 1, 20}
+      ]
+
+      failures =
+        for {code, currency_digits, digits, increment} <- cases,
+            amount <- Money.RoundingOracle.amounts(digits),
+            mode <- Money.RoundingOracle.modes(),
+            expected = Money.RoundingOracle.round(amount, digits, increment, mode),
+            %Money{amount: rounded} =
+              Money.round(%Money{currency: code, amount: amount},
+                currency_digits: currency_digits,
+                rounding_mode: mode
+              ),
+            not (Decimal.equal?(rounded, expected) and rounded.exp == -digits) do
+          {code, Decimal.to_string(amount), mode, Decimal.to_string(rounded),
+           Decimal.to_string(expected)}
+        end
+
+      assert Enum.take(failures, 10) == []
+    end
+
     test "Money.round/2 with :cash and no cash increment rounds to the cash digits" do
       ensure_currency(:XRN4, name: "Round4", digits: 2)
 

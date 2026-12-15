@@ -459,6 +459,47 @@ defmodule MoneyTest do
              Money.new(:MRU, "123.80")
   end
 
+  # Every CLDR currency with a cash increment, every rounding mode, both
+  # signs, amounts with fewer, as many and more fraction digits than the
+  # cash digits, ties, a 31-digit amount and positive exponents. The
+  # result is the multiple of the increment the mode chooses for the
+  # amount itself, written with the cash digits.
+  test "Money.round/2 with :cash rounds once to the nearest multiple of the increment" do
+    failures =
+      for code <- [:CAD, :CHF, :DKK, :HUF, :MRU],
+          {:ok, currency} = Money.Currency.currency_for_code(code),
+          digits = currency.cash_digits,
+          increment = currency.cash_rounding,
+          amount <- Money.RoundingOracle.amounts(digits),
+          mode <- Money.RoundingOracle.modes(),
+          expected = Money.RoundingOracle.round(amount, digits, increment, mode),
+          %Money{amount: rounded} =
+            Money.round(%Money{currency: code, amount: amount},
+              currency_digits: :cash,
+              rounding_mode: mode
+            ),
+          not (Decimal.equal?(rounded, expected) and rounded.exp == -digits) do
+        {code, Decimal.to_string(amount), mode, Decimal.to_string(rounded),
+         Decimal.to_string(expected)}
+      end
+
+    assert Enum.take(failures, 10) == []
+  end
+
+  test "Money.round/2 with :cash rounds DKK and MRU to the nearest multiple" do
+    assert Money.round(Money.new(:DKK, "1.749"), currency_digits: :cash) ==
+             Money.new(:DKK, "1.50")
+
+    assert Money.round(Money.new(:DKK, "1.251"), currency_digits: :cash) ==
+             Money.new(:DKK, "1.50")
+
+    assert Money.round(Money.new(:MRU, "0.299"), currency_digits: :cash) ==
+             Money.new(:MRU, "0.20")
+
+    assert Money.round(Money.new(:MRU, "0.101"), currency_digits: :cash) ==
+             Money.new(:MRU, "0.20")
+  end
+
   test "Money.round/2 returns an error for an invalid :currency_digits" do
     for digits <- [:bogus, -1, "2", 1.5] do
       assert {:error, {Money.InvalidDigitsError, _message}} =

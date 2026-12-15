@@ -2435,16 +2435,17 @@ defmodule Money do
 
   ### Notes
 
-  There are two kinds of rounding applied:
+  The amount is rounded to the currency digits that `:currency_digits`
+  selects. Most currencies round to the last of those digits, but some
+  have a rounding increment for cash: `:CHF` rounds to `0.05`, `:DKK`
+  to `0.50` and `:HUF` to `5` with no decimal digits. The increment is
+  applied when `:currency_digits` is `:cash`, or always for a custom
+  currency defined with `:round_nearest`.
 
-  1. Round to the appropriate number of currency digits.
-
-  2. Apply an appropriate rounding increment.  Most currencies
-     round to the same precision as the number of decimal digits, but some
-     such as `:CHF` round to a minimum such as `0.05` when its a cash
-     amount, and `:HUF` to `5` with no decimal digits. The rounding
-     increment is applied when the option `:currency_digits` is set
-     to `:cash`.
+  An amount is rounded once, to the multiple of the increment that
+  `:rounding_mode` chooses for the amount itself, and the result keeps
+  the currency digits. So `:DKK` 1.749 in cash is 1.50, the nearer
+  multiple, and not 2.00 as rounding to 1.75 first would give.
 
   Digital tokens (crypto currencies) do not have formal definitions
   of decimal digits or rounding strategies. Therefore the `money` is
@@ -2465,6 +2466,9 @@ defmodule Money do
       iex> Money.round Money.new("123.73", :HUF), currency_digits: :cash
       Money.new(:HUF, "125")
 
+      iex> Money.round Money.new("1.749", :DKK), currency_digits: :cash
+      Money.new(:DKK, "1.50")
+
       iex> Money.round Money.new("123.73", :CHF), currency_digits: 0
       Money.new(:CHF, "124")
 
@@ -2483,52 +2487,84 @@ defmodule Money do
     money
   end
 
-  def round(%Money{} = money, options) do
-    money
-    |> round_to_decimal_digits(options)
-    |> round_to_nearest(options)
-  end
-
-  defp round_to_decimal_digits(%Money{currency: code, amount: amount}, options) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code),
-         {:ok, rounding, _options} <- digits_from_options(currency, options) do
-      rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
-      rounded_amount = Decimal.round(amount, rounding, rounding_mode)
-      %Money{currency: code, amount: rounded_amount}
-    end
-  end
-
-  defp round_to_nearest(%Money{currency: code} = money, options) do
+  def round(%Money{currency: code, amount: amount}, options) do
     with {:ok, currency} <- Money.Currency.currency_for_code(code),
          {:ok, digits, _options} <- digits_from_options(currency, options) do
       increment = increment_from_options(currency, options)
-      do_round_to_nearest(money, digits, increment, options)
+      rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
+      %Money{currency: code, amount: round_amount(amount, digits, increment, rounding_mode)}
     end
-  end
-
-  defp round_to_nearest({:error, _} = error, _opts) do
-    error
   end
 
   # A currency defined with `Money.Currency.new/2` and no
   # `:cash_round_nearest` or `:round_nearest` has a `nil` increment.
-  defp do_round_to_nearest(money, _digits, increment, _opts) when increment in [0, nil] do
-    money
+  defp round_amount(amount, digits, increment, rounding_mode) when increment in [0, nil] do
+    Decimal.round(amount, digits, rounding_mode)
   end
 
-  # The increment is counted in units of the last digit, so `5` with
-  # two digits is `0.05` and `5` with no digits is `5`.
-  defp do_round_to_nearest(money, digits, increment, options) do
-    rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
-    rounding = Decimal.new(1, increment, -digits)
+  # The increment is counted in units of the last digit, so `5` with two
+  # digits is `0.05` and `5` with no digits is `5`. The amount is rounded
+  # once, straight to a multiple of the increment: rounding it to the
+  # digits first can move it onto a tie, so `:DKK` 1.749 became 1.75 and
+  # then 2.00, where 1.50 is nearer. The division is done with integers,
+  # so it is exact whatever the increment and the Decimal context.
+  defp round_amount(%Decimal{sign: sign, coef: coef, exp: exp}, digits, increment, rounding_mode)
+       when is_integer(coef) and is_integer(increment) and increment > 0 do
+    {numerator, denominator} = scaled_fraction(coef, exp + digits, increment)
+    multiples = Kernel.div(numerator, denominator)
+    fraction = fraction_class(rem(numerator, denominator), denominator)
+    chosen = round_multiples(sign, multiples, fraction, rounding_mode)
 
-    rounded_amount =
-      money.amount
-      |> Decimal.div(rounding)
+    Decimal.new(sign, chosen * increment, -digits)
+  end
+
+  # NaN and ±Infinity are left to `Decimal.round/3`.
+  defp round_amount(%Decimal{coef: coef} = amount, digits, _increment, rounding_mode)
+       when coef in [:NaN, :inf] do
+    Decimal.round(amount, digits, rounding_mode)
+  end
+
+  # The number of increments the mode chooses, given the whole number of
+  # increments in the amount and its fraction class. Every Decimal
+  # rounding mode decides from the sign, the parity of the whole part and
+  # how the fraction compares with one half, so Decimal rounds a
+  # two-place stand-in for the quotient that keeps just those.
+  defp round_multiples(sign, multiples, fraction, rounding_mode) do
+    parity = rem(multiples, 2)
+
+    chosen =
+      sign
+      |> Decimal.new(parity * 100 + fraction, -2)
       |> Decimal.round(0, rounding_mode)
-      |> Decimal.mult(rounding)
+      |> Decimal.to_integer()
+      |> Kernel.abs()
 
-    %Money{currency: money.currency, amount: rounded_amount}
+    multiples - parity + chosen
+  end
+
+  # The amount divided by the increment, as `{numerator, denominator}`.
+  defp scaled_fraction(coef, shift, increment) when shift >= 0 do
+    {coef * Integer.pow(10, shift), increment}
+  end
+
+  defp scaled_fraction(coef, shift, increment) do
+    {coef, increment * Integer.pow(10, -shift)}
+  end
+
+  # The fraction of the quotient as hundredths: none, below, at or above
+  # one half.
+  defp fraction_class(0, _denominator) do
+    0
+  end
+
+  defp fraction_class(remainder, denominator) do
+    twice = 2 * remainder
+
+    cond do
+      twice < denominator -> 25
+      twice == denominator -> 50
+      true -> 75
+    end
   end
 
   defp increment_from_options(currency, options) do

@@ -2,6 +2,14 @@
 
 **Note** `ex_money` 5.17.0 and later is supported on Elixir 1.12 and later versions only.
 
+## Money v6.4.1
+
+This is the changelog for Money v6.4.1, which is not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+
+### Bug Fixes
+
+* `Money.round/2` rounds an amount once, to the multiple of the rounding increment its rounding mode chooses, where it rounded to the currency digits first. So `:DKK` 1.749 in cash is 1.50 where it was 2.00, and `:MRU` 0.299 is 0.20 where it was 0.40.
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
