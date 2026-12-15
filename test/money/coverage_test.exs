@@ -79,21 +79,6 @@ defmodule Money.CoverageTest do
     end
   end
 
-  describe "put_fraction/2" do
-    test "sets the fractional part to the given number of cents" do
-      assert Money.put_fraction(Money.new(:USD, "1.234"), 50) == Money.new(:USD, "1.5")
-    end
-
-    test "defaults the fraction to zero (whole units)" do
-      assert Money.put_fraction(Money.new(:USD, "1.99")) == Money.new(:USD, "2.0")
-    end
-
-    test "returns an error when the requested fraction is invalid for the currency" do
-      assert {:error, {Money.InvalidAmountError, _}} =
-               Money.put_fraction(Money.new(:USD, "1.00"), 500)
-    end
-  end
-
   describe "reduce/1 (deprecated) delegates to normalize/1" do
     test "strips trailing zeroes like normalize/1" do
       money = Money.new(:USD, "1.00")

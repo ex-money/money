@@ -2739,61 +2739,100 @@ defmodule Money do
   * `money` is any `t:Money.t/0`.
 
   * `fraction` is an integer amount that will be set
-    as the fraction of the `money`.
+    as the fraction of the `money`. The default is `0`.
 
   ### Notes
 
-  The fraction can only be set if it matches the number of
-  decimal digits for the currency associated with the `money`.
-  Therefore, for a currency with 2 decimal digits, the
-  maximum for `fraction` is `99`.
+  The integer part of the `money` is kept and its fraction is
+  replaced by `fraction`, counted in units of the currency's last
+  decimal digit. So for a currency with 2 decimal digits `fraction`
+  is from `0` to `99`, for one with 3 digits from `0` to `999`, and
+  for one with no digits only `0`. The result has the currency's
+  digits and the sign of the `money`.
+
+  A `NaN` amount is returned unchanged.
 
   ### Returns
 
   * a `t:Money.t/0` with the fractional part set to `fraction`, or
 
   * `{:error, {exception, message}}` if `fraction` is invalid for
-    the money's currency or the currency cannot be resolved.
+    the money's currency, the currency cannot be resolved, the amount
+    is infinite or its exponent is above `6144`, or `money` is not a
+    `t:Money.t/0`.
 
   ### Examples
 
       iex> Money.put_fraction Money.new(:USD, "2.49"), 99
       Money.new(:USD, "2.99")
 
-      iex> Money.put_fraction Money.new(:USD, "2.49"), 0
-      Money.new(:USD, "2.0")
+      iex> Money.put_fraction Money.new(:USD, "2.51"), 0
+      Money.new(:USD, "2.00")
+
+      iex> Money.put_fraction Money.new(:KWD, "2.4"), 50
+      Money.new(:KWD, "2.050")
 
       iex> Money.put_fraction Money.new(:USD, "2.49"), 999
       {:error,
-       {Money.InvalidAmountError, "Rounding up to 999 is invalid for currency :USD"}}
+       {Money.InvalidAmountError,
+        "A fraction of 999 is invalid for currency :USD, which has 2 digits"}}
 
   """
   @spec put_fraction(Money.t(), non_neg_integer()) ::
           Money.t() | {:error, {module(), String.t()}}
   def put_fraction(money, fraction \\ 0)
 
-  @one Decimal.new(1)
-  @zero Decimal.new(0)
+  def put_fraction(%Money{amount: %Decimal{coef: :NaN}} = money, _fraction) do
+    money
+  end
 
-  def put_fraction(%Money{amount: amount} = money, upto) when is_integer(upto) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(money.currency) do
-      digits = currency.digits
-      diff = Decimal.from_float((100 - upto) * :math.pow(10, -digits))
-
-      if Decimal.compare(diff, @one) in [:lt, :eq] &&
-           Decimal.compare(@zero, diff) in [:lt, :eq] do
-        new_amount =
-          Decimal.round(amount, 0)
-          |> Decimal.add(@one)
-          |> Decimal.sub(diff)
-
-        %{money | amount: new_amount}
-      else
-        {:error,
-         {Money.InvalidAmountError,
-          "Rounding up to #{inspect(upto)} is invalid for currency #{inspect(money.currency)}"}}
-      end
+  def put_fraction(%Money{currency: code, amount: %Decimal{} = amount} = money, fraction) do
+    with {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, scale} <- fraction_scale(currency.digits, fraction, code),
+         {:ok, whole} <- integer_part(amount) do
+      %{money | amount: Decimal.new(amount.sign, whole * scale + fraction, -currency.digits)}
     end
+  end
+
+  def put_fraction(other, _fraction) do
+    {:error, {Money.Invalid, "Cannot set the fraction of #{inspect(other)}"}}
+  end
+
+  # A fraction is an integer from 0 to one less than 10 to the power of
+  # the currency's digits, so `99` for `:USD` and `999` for `:KWD`.
+  defp fraction_scale(digits, fraction, code) do
+    scale = Integer.pow(10, digits)
+
+    if is_integer(fraction) and fraction in 0..(scale - 1)//1 do
+      {:ok, scale}
+    else
+      {:error,
+       {Money.InvalidAmountError,
+        "A fraction of #{inspect(fraction)} is invalid for currency #{inspect(code)}, " <>
+          "which has #{digits} digits"}}
+    end
+  end
+
+  # The magnitude of the amount's integer part, truncated towards zero. An
+  # amount with more fraction digits than its coefficient has digits is
+  # below one, so `10` is never raised to a huge power.
+  defp integer_part(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and
+              exp in 0..@maximum_exponent do
+    {:ok, coef * Integer.pow(10, exp)}
+  end
+
+  defp integer_part(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp < 0 do
+    if -exp > byte_size(Integer.to_string(coef)) do
+      {:ok, 0}
+    else
+      {:ok, Kernel.div(coef, Integer.pow(10, -exp))}
+    end
+  end
+
+  defp integer_part(amount) do
+    {:error, {Money.InvalidAmountError, "Cannot set the fraction of #{inspect(amount)}"}}
   end
 
   @doc """

@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2`, `split/3` and `div/2` defects are fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2`, `split/3`, `div/2` and `put_fraction/2` defects are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -32,7 +32,7 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 | `Money.split/3` and `spread/3` | Bills, instalments, allocations | Exact: nothing lost, bounded remainder | Medium: three defects found now |
 | `to_integer_exp/2` and `from_integer/3` | Payment gateways' minor units | Exact: reconstruction and round trip | Low |
 | `add`, `sub`, `mult`, `div` | Everything | Exact within Decimal's precision | Context dependence found now |
-| `Money.put_fraction/2` | Price endings | Exact, once rewritten | Four defects found now |
+| `Money.put_fraction/2` | Price endings | Exact since 6.4.1 | Four defects, fixed for 6.4.1 |
 | `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Thin wrappers of Decimal | None; the spike law |
 | `sum/2` | Totals | A fold of `add/2` | Reaches exchange rates and `Enum` |
 | `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
@@ -43,7 +43,7 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2`, `split/3` and `div/2` defects are fixed for 6.4.1.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2`, `split/3`, `div/2` and `put_fraction/2` defects are fixed for 6.4.1.
 
 ### `Money.round/2`
 
@@ -74,6 +74,8 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 * **100 is accepted for a two-digit currency** — USD 2.49 with 100 gives 3.0.
 
 * **It goes through floats** — `Decimal.from_float/1` of `:math.pow/2`, which a law cannot follow.
+
+All four fixed for 6.4.1 (Kip, 2026-12-15): `put_fraction/2` keeps the truncated integer part and the sign, sets a fraction from 0 to `10^d - 1` with the currency's `d` digits in integers, and returns `{:error, …}` for any other fraction, an infinite amount, an exponent above 6144 and a value that is not a money. USD 1.99 with the default 0 is now 1.00 where it was 2.0.
 
 ### Dependencies
 
@@ -141,7 +143,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **Arithmetic** — A1: `add/2` and `sub/2` are exact when the result fits Decimal's precision, and A2: two currencies always give `{:error, …}`. Worth stating only after the context decision, since a law runs in a fresh process with the default context and says nothing about a caller's.
 
-* **`put_fraction/2`** — rewrite it in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), then P1: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
+* **`put_fraction/2`** — rewritten for 6.4.1 in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), so P1 is now provable: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ## Limits that bite Money
 
@@ -181,9 +183,11 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
-* [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
+* [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part and sign kept, errors for an invalid fraction or amount. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the `div/2` totality defect** — a zero divisor, a value that is not a money, a non-`Decimal` amount and a division Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 

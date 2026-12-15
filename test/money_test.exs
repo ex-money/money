@@ -389,6 +389,78 @@ defmodule MoneyTest do
     end
   end
 
+  describe "Money.put_fraction/2" do
+    test "sets the fraction and keeps the integer part" do
+      assert Money.put_fraction(Money.new(:USD, "1.234"), 50) == Money.new(:USD, "1.50")
+      assert Money.put_fraction(Money.new(:USD, "2.49"), 99) == Money.new(:USD, "2.99")
+      assert Money.put_fraction(Money.new(:USD, "2.51"), 99) == Money.new(:USD, "2.99")
+      assert Money.put_fraction(Money.new(:USD, "2.99"), 5) == Money.new(:USD, "2.05")
+      assert Money.put_fraction(Money.new(:USD, 7), 25) == Money.new(:USD, "7.25")
+    end
+
+    test "defaults the fraction to zero" do
+      assert Money.put_fraction(Money.new(:USD, "1.99")) == Money.new(:USD, "1.00")
+    end
+
+    test "keeps the sign of a negative money" do
+      assert Money.put_fraction(Money.new(:USD, "-2.49"), 99) == Money.new(:USD, "-2.99")
+      assert Money.put_fraction(Money.new(:USD, "-0.49"), 99) == Money.new(:USD, "-0.99")
+    end
+
+    test "uses the currency's digits" do
+      assert Money.put_fraction(Money.new(:JPY, "249.5"), 0) == Money.new(:JPY, "249")
+      assert Money.put_fraction(Money.new(:KWD, "2.4"), 50) == Money.new(:KWD, "2.050")
+      assert Money.put_fraction(Money.new(:KWD, "2.4"), 999) == Money.new(:KWD, "2.999")
+    end
+
+    test "keeps the integer part of very large and very small amounts" do
+      wide = %Money{currency: :USD, amount: Decimal.new(1, Integer.pow(10, 40) + 7, -3)}
+
+      assert Money.put_fraction(wide, 99).amount ==
+               Decimal.new(1, Integer.pow(10, 37) * 100 + 99, -2)
+
+      tiny = %Money{currency: :USD, amount: Decimal.new(1, 7, -10_000_000)}
+      assert Money.put_fraction(tiny, 99) == Money.new(:USD, "0.99")
+
+      scaled = %Money{currency: :USD, amount: Decimal.new(1, 12, 3)}
+      assert Money.put_fraction(scaled, 1) == Money.new(:USD, "12000.01")
+    end
+
+    test "returns an error for a fraction that does not fit the currency's digits" do
+      for {code, fraction} <- [USD: 100, USD: 500, USD: -1, JPY: 1, KWD: 1000] do
+        assert {:error, {Money.InvalidAmountError, "A fraction of " <> _}} =
+                 Money.put_fraction(Money.new(code, "1"), fraction)
+      end
+
+      for fraction <- [1.5, "50", nil] do
+        assert {:error, {Money.InvalidAmountError, "A fraction of " <> _}} =
+                 Money.put_fraction(Money.new(:USD, "1"), fraction)
+      end
+    end
+
+    test "returns an error for an amount it cannot set a fraction of" do
+      infinite = %Money{currency: :USD, amount: Decimal.new("-Infinity")}
+
+      assert {:error, {Money.InvalidAmountError, "Cannot set the fraction of " <> _}} =
+               Money.put_fraction(infinite, 99)
+
+      huge = %Money{currency: :USD, amount: Decimal.new(1, 7, 10_000_000)}
+
+      assert {:error, {Money.InvalidAmountError, "Cannot set the fraction of " <> _}} =
+               Money.put_fraction(huge, 99)
+
+      nan = %Money{currency: :USD, amount: Decimal.new("NaN")}
+      assert Money.put_fraction(nan, 99) == nan
+    end
+
+    test "returns an error for something that is not a money" do
+      for value <- [:bogus, nil, %{currency: :USD, amount: 1}] do
+        assert {:error, {Money.Invalid, "Cannot set the fraction of " <> _}} =
+                 Money.put_fraction(value, 99)
+      end
+    end
+  end
+
   test "Two %Money{} with different currencies are not equal" do
     m1 = Money.new(:USD, 250)
     m2 = Money.new(:JPY, 250)
