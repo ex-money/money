@@ -12,6 +12,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.split/3` gives the remainder the money's sign, so `-200` in three parts leaves `-0.02` where it left `+0.01`. It returns `{:error, {exception, message}}` for parts that are not a positive integer, an unknown currency or an invalid option, where it raised.
 
+* `Money.round/2` returns `{:error, {exception, message}}` where it raised: for an invalid `:rounding_mode` or options, `:currency_digits` above 6143, an infinite amount and a value that is not a money. It rounds with integers alone, so amounts wider than the Decimal precision round exactly and the caller's `Decimal.Context` no longer matters.
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

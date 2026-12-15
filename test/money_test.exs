@@ -501,10 +501,97 @@ defmodule MoneyTest do
   end
 
   test "Money.round/2 returns an error for an invalid :currency_digits" do
-    for digits <- [:bogus, -1, "2", 1.5] do
+    for digits <- [:bogus, -1, "2", 1.5, 6144, 1_000_000] do
       assert {:error, {Money.InvalidDigitsError, _message}} =
                Money.round(Money.new(:USD, "1.234"), currency_digits: digits)
     end
+  end
+
+  test "Money.round/2 rounds to any number of digits up to 6143" do
+    assert Money.round(Money.new(:USD, "1.25"), currency_digits: 40).amount ==
+             Decimal.new(1, 125 * Integer.pow(10, 38), -40)
+
+    assert %Money{amount: %Decimal{exp: -6143}} =
+             Money.round(Money.new(:USD, "1.25"), currency_digits: 6143)
+  end
+
+  test "Money.round/2 returns an error for an invalid :rounding_mode" do
+    for mode <- [:sideways, nil, "half_up", 1] do
+      for options <- [[], [currency_digits: :cash]] do
+        assert {:error, {ArgumentError, "Invalid :rounding_mode. Found " <> _}} =
+                 Money.round(Money.new(:CHF, "1.234"), [{:rounding_mode, mode} | options])
+      end
+    end
+  end
+
+  test "Money.round/2 returns an error for options that are not a keyword list" do
+    for options <- [:bogus, %{}, [:cash]] do
+      assert {:error, {ArgumentError, "Invalid options. Found " <> _}} =
+               Money.round(Money.new(:USD, "1.234"), options)
+    end
+  end
+
+  test "Money.round/2 returns an error for something that is not a money" do
+    for value <- [:bogus, nil, Decimal.new(1), %{currency: :USD, amount: 1}] do
+      assert {:error, {Money.Invalid, "Cannot round " <> _}} = Money.round(value, [])
+    end
+  end
+
+  test "Money.round/2 returns an error for an infinite amount and keeps NaN" do
+    for amount <- ["Infinity", "-Infinity"], options <- [[], [currency_digits: :cash]] do
+      money = %Money{currency: :CHF, amount: Decimal.new(amount)}
+
+      assert {:error, {Money.InvalidAmountError, "Cannot round an infinite amount"}} =
+               Money.round(money, options)
+    end
+
+    nan = %Money{currency: :USD, amount: Decimal.new("NaN")}
+    assert Money.round(nan) == nan
+  end
+
+  # Decimal's default context holds 34 digits and exponents up to 6144.
+  test "Money.round/2 rounds amounts wider than the Decimal precision exactly" do
+    wide = Decimal.new(1, Integer.pow(10, 40) + 7, -3)
+
+    assert Money.round(%Money{currency: :USD, amount: wide}).amount ==
+             Decimal.new(1, Integer.pow(10, 39) + 1, -2)
+
+    assert Money.round(%Money{currency: :JPY, amount: wide}).amount ==
+             Decimal.new(1, Integer.pow(10, 37), 0)
+
+    assert Money.round(%Money{currency: :CHF, amount: wide}, currency_digits: :cash).amount ==
+             Decimal.new(1, Integer.pow(10, 39), -2)
+  end
+
+  test "Money.round/2 rounds amounts with extreme exponents without raising" do
+    tiny = %Money{currency: :USD, amount: Decimal.new(1, 7, -10_000_000)}
+    assert Money.round(tiny) == Money.new(:USD, "0.00")
+    assert Money.round(tiny, rounding_mode: :up) == Money.new(:USD, "0.01")
+
+    tiny_zero = %Money{currency: :USD, amount: Decimal.new(-1, 0, -10_000_000)}
+    assert Money.round(tiny_zero).amount == Decimal.new(-1, 0, -2)
+
+    huge = %Money{currency: :USD, amount: Decimal.new(1, 7, 10_000_000)}
+
+    assert {:error, {Money.InvalidAmountError, "Cannot round an amount with exponent " <> _}} =
+             Money.round(huge)
+  end
+
+  # Rounding uses integers alone, so the caller's precision and traps
+  # change nothing.
+  test "Money.round/2 does not depend on the caller's Decimal context" do
+    task =
+      Task.async(fn ->
+        Decimal.Context.set(%Decimal.Context{
+          precision: 3,
+          traps: [:inexact, :rounded, :invalid_operation]
+        })
+
+        {Money.round(Money.new(:USD, "1234.567")),
+         Money.round(Money.new(:DKK, "1.749"), currency_digits: :cash)}
+      end)
+
+    assert Task.await(task) == {Money.new(:USD, "1234.57"), Money.new(:DKK, "1.50")}
   end
 
   test "Money is rounded for historic currencies" do

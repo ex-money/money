@@ -20,7 +20,7 @@ defmodule Money.RoundingOracle do
   end
 
   defp small_amounts(digits) do
-    for exp <- -(digits + 3)..-digits//1, coef <- -250..250 do
+    for exp <- -(digits + 6)..-digits//1, coef <- -250..250 do
       Decimal.new(sign(coef), abs(coef), exp)
     end
   end

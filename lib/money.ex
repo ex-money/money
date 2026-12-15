@@ -85,6 +85,16 @@ defmodule Money do
   # as bankers rounding
   @default_rounding_mode :half_even
 
+  # The rounding modes of `Decimal.Context`, which `Money.round/2` accepts.
+  @rounding_modes [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up]
+
+  # The bounds of Decimal's default context: `Money.round/2` rounds to at
+  # most 6143 fraction digits (its `emin`) and rounds amounts whose
+  # exponent is at most 6144 (its `emax`), so the integers it computes
+  # stay small.
+  @maximum_digits 6143
+  @maximum_exponent 6144
+
   alias Money.ExchangeRates
 
   @spec known_currencies() :: [atom(), ...]
@@ -2456,13 +2466,15 @@ defmodule Money do
 
   ### Options
 
-  * `:rounding_mode` that defines how the number will be rounded.  See
-    `Decimal.Context`.  The default is `:half_even` which is also known
-    as "banker's rounding".
+  * `:rounding_mode` that defines how the number will be rounded.
+    One of `:down`, `:half_up`, `:half_even`, `:ceiling`, `:floor`,
+    `:half_down` or `:up`, as in `Decimal.Context`. The default is
+    `:half_even` which is also known as "banker's rounding".
 
   * `:currency_digits` which determines the rounding increment.
     The valid options are `:cash`, `:accounting` and `:iso` or
-    a non-negative integer number of digits.  The default is `:iso`.
+    an integer number of digits from `0` to `6143`. The default
+    is `:iso`.
 
   ### Notes
 
@@ -2478,6 +2490,10 @@ defmodule Money do
   the currency digits. So `:DKK` 1.749 in cash is 1.50, the nearer
   multiple, and not 2.00 as rounding to 1.75 first would give.
 
+  Rounding is exact and does not use the caller's `Decimal.Context`,
+  so an amount wider than its precision is rounded without loss. A
+  `NaN` amount is returned unchanged.
+
   Digital tokens (crypto currencies) do not have formal definitions
   of decimal digits or rounding strategies. Therefore the `money` is
   returned unmodified.
@@ -2487,7 +2503,9 @@ defmodule Money do
   * a rounded `t:Money.t/0`, or
 
   * `{:error, {exception, message}}` if the money's currency cannot
-    be resolved or `:currency_digits` is invalid.
+    be resolved or has an invalid rounding increment, an option is
+    invalid, the amount is infinite or its exponent is above `6144`,
+    or `money` is not a `t:Money.t/0`.
 
   ### Examples
 
@@ -2518,59 +2536,62 @@ defmodule Money do
     money
   end
 
-  def round(%Money{currency: code, amount: amount}, options) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code),
-         {:ok, digits, _options} <- digits_from_options(currency, options) do
-      increment = increment_from_options(currency, options)
-      rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
-      %Money{currency: code, amount: round_amount(amount, digits, increment, rounding_mode)}
+  def round(%Money{} = money, options) do
+    if Keyword.keyword?(options) do
+      round_money(money, options)
+    else
+      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
     end
   end
 
-  # A currency defined with `Money.Currency.new/2` and no
-  # `:cash_round_nearest` or `:round_nearest` has a `nil` increment.
-  defp round_amount(amount, digits, increment, rounding_mode) when increment in [0, nil] do
-    Decimal.round(amount, digits, rounding_mode)
+  def round(other, _options) do
+    {:error, {Money.Invalid, "Cannot round #{inspect(other)}"}}
+  end
+
+  defp round_money(%Money{currency: code, amount: amount}, options) do
+    with {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, digits, _options} <- digits_from_options(currency, options),
+         {:ok, increment} <- increment_from_options(currency, options),
+         {:ok, rounding_mode} <- rounding_mode_from_options(options),
+         {:ok, rounded} <- round_amount(amount, digits, increment, rounding_mode) do
+      %Money{currency: code, amount: rounded}
+    end
   end
 
   # The increment is counted in units of the last digit, so `5` with two
   # digits is `0.05` and `5` with no digits is `5`. The amount is rounded
   # once, straight to a multiple of the increment: rounding it to the
   # digits first can move it onto a tie, so `:DKK` 1.749 became 1.75 and
-  # then 2.00, where 1.50 is nearer. The division is done with integers,
-  # so it is exact whatever the increment and the Decimal context.
+  # then 2.00, where 1.50 is nearer. Only integers are used, so the result
+  # is exact and the caller's Decimal context (its precision, exponent
+  # range and traps) cannot change it or make it raise.
+  defp round_amount(%Decimal{coef: :NaN} = amount, _digits, _increment, _rounding_mode) do
+    {:ok, amount}
+  end
+
+  defp round_amount(%Decimal{coef: :inf}, _digits, _increment, _rounding_mode) do
+    {:error, {Money.InvalidAmountError, "Cannot round an infinite amount"}}
+  end
+
+  defp round_amount(%Decimal{exp: exp}, _digits, _increment, _rounding_mode)
+       when is_integer(exp) and exp > @maximum_exponent do
+    {:error,
+     {Money.InvalidAmountError,
+      "Cannot round an amount with exponent #{exp}. The largest exponent is #{@maximum_exponent}"}}
+  end
+
   defp round_amount(%Decimal{sign: sign, coef: coef, exp: exp}, digits, increment, rounding_mode)
-       when is_integer(coef) and is_integer(increment) and increment > 0 do
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) do
     {numerator, denominator} = scaled_fraction(coef, exp + digits, increment)
-    multiples = Kernel.div(numerator, denominator)
-    fraction = fraction_class(rem(numerator, denominator), denominator)
-    chosen = round_multiples(sign, multiples, fraction, rounding_mode)
+    quotient = Kernel.div(numerator, denominator)
+    twice_remainder = 2 * rem(numerator, denominator)
+    away = increments_away(rounding_mode, sign, quotient, twice_remainder, denominator)
 
-    Decimal.new(sign, chosen * increment, -digits)
+    {:ok, Decimal.new(sign, (quotient + away) * increment, -digits)}
   end
 
-  # NaN and ±Infinity are left to `Decimal.round/3`.
-  defp round_amount(%Decimal{coef: coef} = amount, digits, _increment, rounding_mode)
-       when coef in [:NaN, :inf] do
-    Decimal.round(amount, digits, rounding_mode)
-  end
-
-  # The number of increments the mode chooses, given the whole number of
-  # increments in the amount and its fraction class. Every Decimal
-  # rounding mode decides from the sign, the parity of the whole part and
-  # how the fraction compares with one half, so Decimal rounds a
-  # two-place stand-in for the quotient that keeps just those.
-  defp round_multiples(sign, multiples, fraction, rounding_mode) do
-    parity = rem(multiples, 2)
-
-    chosen =
-      sign
-      |> Decimal.new(parity * 100 + fraction, -2)
-      |> Decimal.round(0, rounding_mode)
-      |> Decimal.to_integer()
-      |> Kernel.abs()
-
-    multiples - parity + chosen
+  defp round_amount(other, _digits, _increment, _rounding_mode) do
+    {:error, {Money.InvalidAmountError, "Cannot round amount #{inspect(other)}"}}
   end
 
   # The amount divided by the increment, as `{numerator, denominator}`.
@@ -2578,30 +2599,103 @@ defmodule Money do
     {coef * Integer.pow(10, shift), increment}
   end
 
+  # An amount with more than two zeros after the point before its first
+  # digit is less than a thousandth of an increment, so only whether it
+  # is zero matters: a hundredth of an increment stands in for it, and
+  # `10` is never raised to a huge power.
   defp scaled_fraction(coef, shift, increment) do
-    {coef, increment * Integer.pow(10, -shift)}
-  end
+    places = -shift
 
-  # The fraction of the quotient as hundredths: none, below, at or above
-  # one half.
-  defp fraction_class(0, _denominator) do
-    0
-  end
-
-  defp fraction_class(remainder, denominator) do
-    twice = 2 * remainder
-
-    cond do
-      twice < denominator -> 25
-      twice == denominator -> 50
-      true -> 75
+    if places > byte_size(Integer.to_string(coef)) + 2 do
+      {Kernel.min(coef, 1), 100 * increment}
+    else
+      {coef, increment * Integer.pow(10, places)}
     end
   end
 
+  # Whether the mode moves the quotient one increment away from zero,
+  # given twice the remainder and the denominator.
+  defp increments_away(_mode, _sign, _quotient, 0, _denominator) do
+    0
+  end
+
+  defp increments_away(:down, _sign, _quotient, _twice, _denominator) do
+    0
+  end
+
+  defp increments_away(:up, _sign, _quotient, _twice, _denominator) do
+    1
+  end
+
+  defp increments_away(:ceiling, sign, _quotient, _twice, _denominator) do
+    if sign == 1 do
+      1
+    else
+      0
+    end
+  end
+
+  defp increments_away(:floor, sign, _quotient, _twice, _denominator) do
+    if sign == -1 do
+      1
+    else
+      0
+    end
+  end
+
+  defp increments_away(mode, _sign, quotient, twice, denominator) do
+    cond do
+      twice > denominator -> 1
+      twice < denominator -> 0
+      true -> tie_away(mode, quotient)
+    end
+  end
+
+  defp tie_away(:half_up, _quotient) do
+    1
+  end
+
+  defp tie_away(:half_down, _quotient) do
+    0
+  end
+
+  defp tie_away(:half_even, quotient) do
+    rem(quotient, 2)
+  end
+
+  # A currency defined with `Money.Currency.new/2` and no
+  # `:cash_round_nearest` or `:round_nearest` has a `nil` increment, and
+  # one with neither has `0`: both round to the last digit.
   defp increment_from_options(currency, options) do
-    case Keyword.get(options, :currency_digits) do
-      :cash -> currency.cash_rounding
-      _other -> currency.rounding
+    increment =
+      if Keyword.get(options, :currency_digits) == :cash do
+        currency.cash_rounding
+      else
+        currency.rounding
+      end
+
+    case increment do
+      increment when increment in [0, nil] ->
+        {:ok, 1}
+
+      increment when is_integer(increment) and increment > 0 ->
+        {:ok, increment}
+
+      other ->
+        {:error,
+         {Money.InvalidCurrencyError,
+          "The currency #{inspect(currency.code)} has an invalid rounding increment. " <>
+            "Found #{inspect(other)}"}}
+    end
+  end
+
+  defp rounding_mode_from_options(options) do
+    rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
+
+    if rounding_mode in @rounding_modes do
+      {:ok, rounding_mode}
+    else
+      {:error, {ArgumentError, "Invalid :rounding_mode. Found #{inspect(rounding_mode)}"}}
     end
   end
 
@@ -3146,8 +3240,9 @@ defmodule Money do
   defp do_digits_from_options(currency_data, :cash), do: Map.fetch(currency_data, :cash_digits)
   defp do_digits_from_options(currency_data, :accounting), do: Map.fetch(currency_data, :digits)
 
-  defp do_digits_from_options(_currency_data, integer) when is_integer(integer) and integer >= 0,
-    do: {:ok, integer}
+  defp do_digits_from_options(_currency_data, integer)
+       when is_integer(integer) and integer in 0..@maximum_digits,
+       do: {:ok, integer}
 
   defp do_digits_from_options(_currency_data, other),
     do: {:error, invalid_digits_error(other)}

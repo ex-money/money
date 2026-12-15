@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `split/3` defects are fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2` and `split/3` defects are fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -43,13 +43,13 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `split/3` defects are fixed for 6.4.1.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2` and `split/3` defects are fixed for 6.4.1.
 
 ### `Money.round/2`
 
 * **Cash rounding rounds twice** — the amount is first rounded to the cash digits and then to the increment, so the increment step sees a value that may already sit on its tie. For an even increment (DKK 0.50, MRU 0.20, or a custom currency with `cash_round_nearest: 10`) the result is not the nearest multiple: DKK 1.749 gives 2.00 where 1.50 is nearer, DKK 1.251 gives 1.00 with the default `:half_even` where 1.50 is nearer, MRU 0.299 gives 0.40 where 0.20 is nearer, and MRU 0.101 gives 0.00. Odd increments (CAD, CHF, HUF) are not affected, because a value at their digits can never be a tie. Fixed for 6.4.1 (Kip, 2026-12-15): the amount is rounded once, straight to the multiple of the increment, with integer arithmetic; an exhaustive test over every CLDR cash currency, several custom increments and all seven rounding modes checks it against an exact rational reference.
 
-* **It raises on inputs it accepts** — an unknown `:rounding_mode` raises `FunctionClauseError` from `Decimal.increment?/5`, a `:currency_digits` integer outside Decimal's exponent range (7000) raises `Decimal.Error`, ±Infinity raises `Decimal.Error`, and an amount wider than 34 digits raises `Decimal.Error` ("result has more digits than the precision"). The `@spec` promises a money or `{:error, …}`.
+* **It raises on inputs it accepts** — an unknown `:rounding_mode` raises `FunctionClauseError` from `Decimal.increment?/5`, a `:currency_digits` integer outside Decimal's exponent range (7000) raises `Decimal.Error`, ±Infinity raises `Decimal.Error`, and an amount wider than 34 digits raises `Decimal.Error` ("result has more digits than the precision"). The `@spec` promises a money or `{:error, …}`. Fixed for 6.4.1 (Kip, 2026-12-15): these return `{:error, …}`, as do options that are not a keyword list, a value that is not a money and a custom increment that is not a positive integer; `:currency_digits` is bounded to 0..6143 and amount exponents to 6144, and rounding uses integers alone, so wide amounts round exactly and the caller's context and traps cannot make it raise.
 
 ### `Money.split/3`
 
@@ -61,7 +61,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 ### Arithmetic
 
-* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2`, `div/2` and `round/2` read `Decimal.Context` from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raises. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Whether Money should pin its own context is Kip's decision.
+* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Whether Money should pin its own context is Kip's decision.
 
 * **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`.
 
@@ -89,7 +89,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under options `o`, `d` for the digits `o` selects, and `u` for the unit: the increment times 10^-d, or 10^-d when the increment is 0 or `nil`.
 
-* **R1, totality** — for every finite `Decimal` amount, every currency meeting the invariant, every `:currency_digits` (`:iso`, `:cash`, `:accounting`, or an integer from 0 to a stated bound) and every Decimal rounding mode, `R` returns a money and never raises. An invalid option returns `{:error, …}`. This is the law that would have caught the HUF crash fixed in 6.4.0, and today it fails on the inputs listed above.
+* **R1, totality** — for every finite `Decimal` amount, every currency meeting the invariant, every `:currency_digits` (`:iso`, `:cash`, `:accounting`, or an integer from 0 to a stated bound) and every Decimal rounding mode, `R` returns a money and never raises. An invalid option returns `{:error, …}`. This is the law that would have caught the HUF crash fixed in 6.4.0, and it holds since 6.4.1 for `:currency_digits` up to 6143 and exponents up to 6144.
 
 * **R2, digits kept** — the result's exponent is exactly `-d` (DKK cash 123.50 is "123.50", the 6.4.0 decision), and its currency is the input's.
 
@@ -181,11 +181,13 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
-* [ ] **Fix the totality defects** — `round/2` and `div/2` return `{:error, …}` rather than raise on the inputs listed under "Defects found while surveying".
+* [ ] **Fix the `div/2` totality defect** — `div/2` returns `{:error, …}` rather than raise for a zero divisor.
 
 * [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
 
 ### Done
+
+* [x] **Fix the `round/2` totality defects** — invalid options, out-of-range digits and exponents, infinite amounts and values that are not a money return `{:error, …}`; rounding uses integers alone. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the `split/3` defects** — the remainder takes the money's sign, and parts that are not a positive integer, an unknown currency or an invalid option return `{:error, …}`; checked exhaustively in `test/split_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
