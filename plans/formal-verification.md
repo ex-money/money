@@ -67,11 +67,11 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 ### Arithmetic
 
-* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Whether Money should pin its own context is Kip's decision.
+* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Decided and fixed for 6.4.1 (Kip, 2026-12-15): `Money.Arithmetic` adds, subtracts and multiplies finite amounts exactly with integers and divides to 34 digits with banker's rounding, whatever the caller's context; an exponent outside -6176 to 6144 is an error, not an Infinity money. `Money.to_currency/3` multiplies by the target rate and divides by the source rate, so a conversion rounds once.
 
-* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`. Fixed for 6.4.1: a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses (±Infinity by ±Infinity) or the caller's context traps return `{:error, …}`. The division still follows the caller's context.
+* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`. Fixed for 6.4.1: a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses (±Infinity by ±Infinity) or the caller's context traps return `{:error, …}`. The division no longer follows the caller's context (below).
 
-* **Adding, subtracting and multiplying raise** — `add/2`, `sub/2` and `mult/2` raise `FunctionClauseError` for a value that is not a money or an amount that is not a `Decimal`, and `Decimal.Error` for ±Infinity less ±Infinity, ±Infinity by zero and any signal the caller's context traps; their `@spec`s promise `{:ok, …}` or `{:error, …}`. Found 2026-12-15 and fixed for 6.4.1: each returns `{:error, …}`, through the same Decimal boundary as `div/2`. Overflow still gives an Infinity money, which Decimal does not trap by default.
+* **Adding, subtracting and multiplying raise** — `add/2`, `sub/2` and `mult/2` raise `FunctionClauseError` for a value that is not a money or an amount that is not a `Decimal`, and `Decimal.Error` for ±Infinity less ±Infinity, ±Infinity by zero and any signal the caller's context traps; their `@spec`s promise `{:ok, …}` or `{:error, …}`. Found 2026-12-15 and fixed for 6.4.1: each returns `{:error, …}`, through the same Decimal boundary as `div/2`. Overflow is now an error rather than an Infinity money.
 
 ### `Money.put_fraction/2`
 
@@ -149,7 +149,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **`to_integer_exp/2` and `from_integer/3`** — E1: `integer × 10^exponent + remainder = money` exactly. E2: `to_integer_exp(from_integer(i, c, o), o) = {code, i, -d, zero}` when `i × 10^-d` is a multiple of `u`. Both need pick 1's core. `integer_amount/2` calls `Localize.Utils.Math.power_of_10/1`, whose 327 clauses in Localize 1.12.1 Lean could not elaborate (Localize replaced them with a tuple on its branch), so the law needs that Localize release or `Integer.pow/2`.
 
-* **Arithmetic** — A1: `add/2` and `sub/2` are exact when the result fits Decimal's precision, and A2: two currencies always give `{:error, …}`. Worth stating only after the context decision, since a law runs in a fresh process with the default context and says nothing about a caller's.
+* **Arithmetic** — over `Money.Arithmetic`, which reads no process state. A1: `add/2`, `sub/2` and `mult/2` are exact (the result's value is the exact sum, difference or product of the operands' values); A2: two currencies always give `{:error, …}`; A3: `div/2`'s quotient is within half a unit in its 34th digit of the exact quotient.
 
 * **`put_fraction/2`** — rewritten for 6.4.1 in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), so P1 is now provable: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
@@ -159,7 +159,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **Elixir floor** — Lynx needs Elixir 1.18 or later and ex_money's floor is `~> 1.17`. Lynx is therefore declared only in the `:laws` environment, so `mix test` and the 1.17 matrix rows never fetch it, and the laws run on the lint toolchain alone.
 
-* **Decimal's context is process state** — Decimal reads its context with `Process.get/2` and records flags with `Process.put/2`, so any law reaching `Decimal.add/2`, `mult/2`, `div/2` or `round/3` is `sequential` and holds for the default context (precision 34, `:half_up`, exponents from -6143 to 6144) only. An integer core avoids this for rounding; arithmetic laws must state the precision bound in `requires:`.
+* **Decimal's context is process state** — Decimal reads its context with `Process.get/2` and records flags with `Process.put/2`, so any law reaching `Decimal.add/2`, `mult/2`, `div/2` or `round/3` is `sequential` and holds for the default context (precision 34, `:half_up`, exponents from -6143 to 6144) only. Integer cores avoid this: rounding in `round_amount/4` and arithmetic in `Money.Arithmetic` read no process state.
 
 * **Decimal's own size** — Decimal 3.2's bounded addition and quantize checks (the CVE-2026-32686 work) are on the paths a law reaches. Lynx's Decimal example cuts off `pow10/1`, `strip_trailing_zeros/2` and `integer_decimal_digit_count/1` and proves only `new`, `compare` and `to_integer`. Laws that reach `Decimal.round/3` will be expensive; another reason to round with integers.
 
@@ -181,8 +181,6 @@ The spike set this up on this branch, following Localize:
 
 ## Tasks
 
-* [ ] **Decide Money's Decimal context** — whether Money's arithmetic and rounding pin their own `Decimal.Context` or follow the caller's, as they do today.
-
 * [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
 
 * [ ] **Extract the pure rounding core** — public `@doc false` functions over a `%Localize.Currency{}` struct, errors returned as data, `Money.round/2` a wrapper; with the invariant predicate and its data test over all CLDR currencies.
@@ -191,9 +189,13 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
+* [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
+
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Decide Money's Decimal context** — `Money.Arithmetic` makes `add/2`, `sub/2` and `mult/2` exact and `div/2` 34 digits with banker's rounding, independent of the caller's context; exponents outside -6176 to 6144 are errors. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Validate `spread/3`'s portions** — a count below 1, an empty list, portions summing to zero, mixed or non-numeric portions, monies in more than one currency and an amount that is not a money return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 

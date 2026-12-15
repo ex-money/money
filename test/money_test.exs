@@ -361,19 +361,18 @@ defmodule MoneyTest do
              Money.div(infinite, Decimal.new("Infinity"))
   end
 
-  # Decimal still divides in the caller's context, but its traps return
-  # an error rather than raise.
-  test "Money.div/2 returns an error for a trap in the caller's Decimal context" do
+  # Money divides to 34 digits with banker's rounding whatever the
+  # caller's precision, rounding and traps.
+  test "Money.div/2 does not depend on the caller's Decimal context" do
     task =
       Task.async(fn ->
-        Decimal.Context.set(%Decimal.Context{traps: [:inexact]})
+        Decimal.Context.set(%Decimal.Context{precision: 3, rounding: :up, traps: [:inexact]})
         {Money.div(Money.new(:USD, 200), 3), Money.div(Money.new(:USD, 200), 2)}
       end)
 
-    assert {{:error, {ArgumentError, "Cannot divide money by 3: inexact"}},
-            {:ok, %Money{amount: amount}}} = Task.await(task)
-
-    assert Decimal.equal?(amount, 100)
+    assert Task.await(task) ==
+             {{:ok, Money.new(:USD, "66.66666666666666666666666666666667")},
+              {:ok, Money.new(:USD, "100")}}
   end
 
   test "Money.div/2 returns an error for something that is not a money" do
@@ -408,22 +407,37 @@ defmodule MoneyTest do
       end
     end
 
-    # The operations still follow the caller's Decimal context, but its
-    # traps return an error rather than raise.
-    test "return an error for a trap in the caller's Decimal context" do
+    # The results are exact whatever the caller's precision and traps.
+    test "are exact and do not depend on the caller's Decimal context" do
       task =
         Task.async(fn ->
-          Decimal.Context.set(%Decimal.Context{precision: 3, traps: [:rounded]})
-          money = Money.new(:USD, "1234")
+          Decimal.Context.set(%Decimal.Context{precision: 3, traps: [:rounded, :inexact]})
+          money = Money.new(:USD, "1234.56")
 
-          {Money.add(money, Money.new(:USD, 1)), Money.sub(money, Money.new(:USD, 1)),
-           Money.mult(money, 3)}
+          {Money.add(money, Money.new(:USD, "0.01")), Money.sub(money, Money.new(:USD, "0.01")),
+           Money.mult(money, Decimal.new("1.0825"))}
         end)
 
-      assert {{:error, {ArgumentError, "Cannot add monies: rounded"}},
-              {:error, {ArgumentError, "Cannot subtract monies: rounded"}},
-              {:error, {ArgumentError, "Cannot multiply money by 3: rounded"}}} =
-               Task.await(task)
+      assert Task.await(task) ==
+               {{:ok, Money.new(:USD, "1234.57")}, {:ok, Money.new(:USD, "1234.55")},
+                {:ok, Money.new(:USD, "1336.411200")}}
+    end
+
+    test "keep every digit of amounts wider than Decimal's precision" do
+      wide = %Money{currency: :USD, amount: Decimal.new(1, Integer.pow(10, 40) + 1, -2)}
+
+      assert {:ok, %Money{amount: sum}} = Money.add(wide, wide)
+      assert sum == Decimal.new(1, 2 * (Integer.pow(10, 40) + 1), -2)
+
+      assert {:ok, %Money{amount: product}} = Money.mult(wide, 3)
+      assert product == Decimal.new(1, 3 * (Integer.pow(10, 40) + 1), -2)
+    end
+
+    test "return an error for a result exponent out of range" do
+      huge = %Money{currency: :USD, amount: Decimal.new(1, 1, 6000)}
+
+      assert {:error, {ArgumentError, "Cannot multiply money by " <> _}} =
+               Money.mult(huge, Decimal.new(1, 1, 1000))
     end
 
     test "return an error for something that is not a money" do
@@ -837,7 +851,7 @@ defmodule MoneyTest do
       rates = %{:USD => Decimal.new(50_000), "4H95J0R2X" => Decimal.new(1)}
 
       assert Money.to_currency(Money.new(:USD, 50_000), "4H95J0R2X", rates) ==
-               {:ok, Money.new("4H95J0R2X", "1.00000")}
+               {:ok, Money.new("4H95J0R2X", "1")}
 
       assert Money.to_currency(Money.new("4H95J0R2X", 1), :USD, rates) ==
                {:ok, Money.new(:USD, 50_000)}
@@ -845,7 +859,7 @@ defmodule MoneyTest do
 
     test "converts custom currency with supplied rates" do
       assert Money.to_currency(Money.new(:ABCD, 10), :USD, %{ABCD: 10, USD: 1}) ==
-               {:ok, Money.new(:USD, "1.0")}
+               {:ok, Money.new(:USD, "1")}
     end
 
     test "returns an error for unknown custom currency without rates" do

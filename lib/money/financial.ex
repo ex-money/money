@@ -135,7 +135,8 @@ defmodule Money.Financial do
   ### Examples
 
       iex> Money.Financial.present_value([{4, Money.new(:USD, 10000)}, {5, Money.new(:USD, 10000)}, {6, Money.new(:USD, 10000)}], 0.13)
-      Money.new(:USD, "16363.97191111964880256655144582667")
+      ...> |> Money.round()
+      Money.new(:USD, "16363.97")
 
       iex> Money.Financial.present_value [{0, Money.new(:USD, -1000)},{1, Money.new(:USD, -4000)}], 0.1
       Money.new(:USD, "-4636.363636363636363636363636363636")
@@ -185,10 +186,12 @@ defmodule Money.Financial do
   ### Examples
 
       iex> flows = [{0, Money.new(:USD, 5000)},{1, Money.new(:USD, 2000)},{2, Money.new(:USD, 500)},{3, Money.new(:USD,10_000)}]
-      iex> Money.Financial.net_present_value flows, 0.08, Money.new(:USD, 100)
-      Money.new(:USD, "15118.84367220444038002337042117563")
-      iex> Money.Financial.net_present_value flows, 0.08
-      Money.new(:USD, "15218.84367220444038002337042117563")
+      iex> Money.Financial.net_present_value(flows, 0.08, Money.new(:USD, 100))
+      ...> |> Money.round()
+      Money.new(:USD, "15118.84")
+      iex> Money.Financial.net_present_value(flows, 0.08)
+      ...> |> Money.round()
+      Money.new(:USD, "15218.84")
 
   """
   @spec net_present_value(list({integer, Money.t()}), number) :: Money.t()

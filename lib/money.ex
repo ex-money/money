@@ -1198,17 +1198,17 @@ defmodule Money do
   * `money_1` and `money_2` are any valid `t:Money.t/0` types returned
     by `Money.new/2`.
 
-  The operation follows the caller's `Decimal.Context`, so its precision
-  and rounding apply to the result.
+  The result is exact, whatever the precision of the amounts, and does
+  not depend on the caller's `Decimal.Context`.
 
   ### Returns
 
   * `{:ok, money}`, or
 
   * `{:error, {exception, message}}` if the currencies differ, an
-    argument is not a `t:Money.t/0` with a `Decimal` amount, or
-    `Decimal.add/2` cannot add the amounts (such as ±Infinity plus
-    ±Infinity, or a signal the caller's `Decimal.Context` traps).
+    argument is not a `t:Money.t/0` with a `Decimal` amount, an
+    exponent of the result is outside -6176 to 6144, or `Decimal.add/2`
+    cannot add infinite amounts (±Infinity plus ∓Infinity).
 
   ### Examples
 
@@ -1228,7 +1228,13 @@ defmodule Money do
         %Money{currency: same_currency, amount: %Decimal{} = amount_b} = money_b
       ) do
     with {:ok, sum} <-
-           decimal_result(fn -> Decimal.add(amount_a, amount_b) end, "Cannot add monies") do
+           calculate(
+             &Money.Arithmetic.add/2,
+             &Decimal.add/2,
+             amount_a,
+             amount_b,
+             "Cannot add monies"
+           ) do
       {:ok, %{money_b | amount: sum}}
     end
   end
@@ -1293,17 +1299,17 @@ defmodule Money do
   * `money_1` and `money_2` are any valid `t:Money.t/0` types returned
     by `Money.new/2`.
 
-  The operation follows the caller's `Decimal.Context`, so its precision
-  and rounding apply to the result.
+  The result is exact, whatever the precision of the amounts, and does
+  not depend on the caller's `Decimal.Context`.
 
   ### Returns
 
   * `{:ok, money}`, or
 
   * `{:error, {exception, message}}` if the currencies differ, an
-    argument is not a `t:Money.t/0` with a `Decimal` amount, or
-    `Decimal.sub/2` cannot subtract the amounts (such as ±Infinity less
-    ±Infinity, or a signal the caller's `Decimal.Context` traps).
+    argument is not a `t:Money.t/0` with a `Decimal` amount, an
+    exponent of the result is outside -6176 to 6144, or `Decimal.sub/2`
+    cannot subtract infinite amounts (±Infinity less ±Infinity).
 
   ### Examples
 
@@ -1319,7 +1325,13 @@ defmodule Money do
         %Money{currency: same_currency, amount: %Decimal{} = amount_b} = money_b
       ) do
     with {:ok, difference} <-
-           decimal_result(fn -> Decimal.sub(amount_a, amount_b) end, "Cannot subtract monies") do
+           calculate(
+             &Money.Arithmetic.sub/2,
+             &Decimal.sub/2,
+             amount_a,
+             amount_b,
+             "Cannot subtract monies"
+           ) do
       {:ok, %{money_b | amount: difference}}
     end
   end
@@ -1387,17 +1399,18 @@ defmodule Money do
 
   > Note that multipling one `t:Money.t/0` by another is not supported.
 
-  The operation follows the caller's `Decimal.Context`, so its precision
-  and rounding apply to the result.
+  The result is exact, whatever the precision of the amounts, and does
+  not depend on the caller's `Decimal.Context`.
 
   ### Returns
 
   * `{:ok, money}`, or
 
   * `{:error, {exception, message}}` if `number` is not a number,
-    `money` is not a `t:Money.t/0` with a `Decimal` amount, or
-    `Decimal.mult/2` cannot multiply (such as ±Infinity by zero, or a
-    signal the caller's `Decimal.Context` traps).
+    `money` is not a `t:Money.t/0` with a `Decimal` amount, the
+    exponent of the product is outside -6176 to 6144, or
+    `Decimal.mult/2` cannot multiply an infinite amount (±Infinity by
+    zero).
 
   ### Examples
 
@@ -1438,7 +1451,8 @@ defmodule Money do
   defp multiply(%Money{amount: amount} = money, multiplier, number) do
     description = "Cannot multiply money by #{inspect(number)}"
 
-    with {:ok, product} <- decimal_result(fn -> Decimal.mult(amount, multiplier) end, description) do
+    with {:ok, product} <-
+           calculate(&Money.Arithmetic.mult/2, &Decimal.mult/2, amount, multiplier, description) do
       {:ok, %{money | amount: product}}
     end
   end
@@ -1489,8 +1503,10 @@ defmodule Money do
 
   > Note that dividing one %Money{} by another is not supported.
 
-  The division follows the caller's `Decimal.Context`, so its precision
-  and rounding apply to the result.
+  The quotient is rounded to 34 significant digits with banker's
+  rounding (`:half_even`), and does not depend on the caller's
+  `Decimal.Context`. An exact quotient of 34 digits or fewer is
+  returned exactly.
 
   ### Returns
 
@@ -1498,8 +1514,9 @@ defmodule Money do
 
   * `{:error, {exception, message}}` if `number` is zero or not a
     number, `money` is not a `t:Money.t/0` with a `Decimal` amount,
-    or `Decimal.div/2` cannot divide (±Infinity by ±Infinity, or a
-    signal the caller's `Decimal.Context` traps).
+    the exponent of the quotient is outside -6176 to 6144, or
+    `Decimal.div/2` cannot divide an infinite amount (±Infinity by
+    ±Infinity).
 
   ### Examples
 
@@ -1547,9 +1564,45 @@ defmodule Money do
   defp divide(%Money{amount: amount} = money, divisor, number) do
     description = "Cannot divide money by #{inspect(number)}"
 
-    with {:ok, quotient} <- decimal_result(fn -> Decimal.div(amount, divisor) end, description) do
+    with {:ok, quotient} <-
+           calculate(&Money.Arithmetic.div/2, &Decimal.div/2, amount, divisor, description) do
       {:ok, %{money | amount: quotient}}
     end
+  end
+
+  # Finite decimals are calculated by `Money.Arithmetic`, which is exact
+  # for `add`, `sub` and `mult`, rounds a quotient to 34 digits with
+  # banker's rounding, and does not read the caller's `Decimal.Context`.
+  # NaN, ±Infinity and values Decimal coerces (an integer exchange rate)
+  # keep Decimal's own behaviour.
+  defp calculate(
+         exact,
+         _decimal,
+         %Decimal{coef: left_coef} = left,
+         %Decimal{coef: right_coef} = right,
+         description
+       )
+       when is_integer(left_coef) and is_integer(right_coef) do
+    case exact.(left, right) do
+      {:ok, result} -> {:ok, result}
+      {:error, reason} -> {:error, {ArgumentError, "#{description}: #{arithmetic_reason(reason)}"}}
+    end
+  end
+
+  defp calculate(_exact, decimal, left, right, description) do
+    decimal_result(fn -> decimal.(left, right) end, description)
+  end
+
+  defp arithmetic_reason(:exponent_out_of_range) do
+    "an exponent is outside the range -6176 to 6144"
+  end
+
+  defp arithmetic_reason(:division_by_zero) do
+    "division by zero"
+  end
+
+  defp arithmetic_reason(:not_finite) do
+    "an amount is not finite"
   end
 
   # `Decimal.add/2`, `sub/2`, `mult/2` and `div/2` raise for an invalid
@@ -2082,7 +2135,7 @@ defmodule Money do
 
       iex> rates = %{AUD: Decimal.new(2), USD: Decimal.new(1)}
       iex> Money.sum [Money.new(:USD, 100), Money.new(:USD, 200), Money.new(:AUD, 50)], rates
-      {:ok, Money.new(:USD, "325.0")}
+      {:ok, Money.new(:USD, "325")}
 
   """
   @doc since: "5.3.0"
@@ -2152,7 +2205,7 @@ defmodule Money do
 
       iex> rates = %{AUD: Decimal.new(2), USD: Decimal.new(1)}
       iex> Money.sum! [Money.new(:USD, 100), Money.new(:USD, 200), Money.new(:AUD, 50)], rates
-      Money.new(:USD, "325.0")
+      Money.new(:USD, "325")
 
   """
   @spec sum!(
@@ -2507,8 +2560,8 @@ defmodule Money do
     empty list, a mix of numbers and monies, monies in more than one
     currency, or portions that sum to zero), the money cannot be
     rounded (its currency cannot be resolved or its amount is
-    infinite), an option is invalid for `Money.round/2`, or the
-    arithmetic fails in the caller's `Decimal.Context`.
+    infinite), an option is invalid for `Money.round/2`, or an
+    exponent of a share is outside -6176 to 6144.
 
   ### Examples
 
@@ -2589,8 +2642,11 @@ defmodule Money do
   end
 
   defp prop_remaining(%Money{} = partial_sum, total) do
-    decimal_result(
-      fn -> Decimal.div(to_decimal(partial_sum), to_decimal(total)) end,
+    calculate(
+      &Money.Arithmetic.div/2,
+      &Decimal.div/2,
+      to_decimal(partial_sum),
+      to_decimal(total),
       "Cannot spread money"
     )
   end
@@ -3070,8 +3126,8 @@ defmodule Money do
   def to_currency(%Money{currency: from_currency, amount: amount} = money, to_currency, rates)
       when is_atom(to_currency) or (is_digital_token(to_currency) and is_map(rates)) do
     with {:ok, to_currency_code} <- validate_currency(to_currency),
-         {:ok, cross_rate} <- cross_rate(from_currency, to_currency_code, rates) do
-      converted_amount = Decimal.mult(amount, cross_rate)
+         {:ok, from_rate, to_rate} <- conversion_rates(from_currency, to_currency_code, rates),
+         {:ok, converted_amount} <- convert_amount(amount, from_rate, to_rate) do
       {:ok, %{money | currency: to_currency, amount: converted_amount}}
     end
   end
@@ -3179,11 +3235,33 @@ defmodule Money do
   end
 
   def cross_rate(from_currency, to_currency, %{} = rates) do
+    with {:ok, from_rate, to_rate} <- conversion_rates(from_currency, to_currency, rates) do
+      description =
+        "Cannot compute the cross rate from #{inspect(from_currency)} to #{inspect(to_currency)}"
+
+      calculate(&Money.Arithmetic.div/2, &Decimal.div/2, to_rate, from_rate, description)
+    end
+  end
+
+  defp conversion_rates(from_currency, to_currency, rates) do
     with {:ok, from_code} <- validate_currency(from_currency),
          {:ok, to_code} <- validate_currency(to_currency),
          {:ok, from_rate} <- get_rate(from_code, rates),
          {:ok, to_rate} <- get_rate(to_code, rates) do
-      {:ok, Decimal.div(to_rate, from_rate)}
+      {:ok, from_rate, to_rate}
+    end
+  end
+
+  # The amount times the rate of the currency converted to, divided by
+  # the rate of the currency converted from: the product is exact, so the
+  # division is the only rounding. Multiplying by the cross rate instead
+  # would carry that rate's own rounding into the amount.
+  defp convert_amount(amount, from_rate, to_rate) do
+    description = "Cannot convert money"
+
+    with {:ok, scaled} <-
+           calculate(&Money.Arithmetic.mult/2, &Decimal.mult/2, amount, to_rate, description) do
+      calculate(&Money.Arithmetic.div/2, &Decimal.div/2, scaled, from_rate, description)
     end
   end
 

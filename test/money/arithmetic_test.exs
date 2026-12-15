@@ -1,0 +1,147 @@
+defmodule Money.ArithmeticTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  doctest Money.Arithmetic
+
+  # A context wide enough that Decimal's add, sub and mult are exact for
+  # every pair the generator makes.
+  @exact_context %Decimal.Context{precision: 300, rounding: :half_even}
+
+  defp decimal do
+    gen all(
+          sign <- member_of([1, -1]),
+          digits <- integer(1..40),
+          coef <- integer(0..(Integer.pow(10, digits) - 1)),
+          exp <- integer(-20..20)
+        ) do
+      Decimal.new(sign, coef, exp)
+    end
+  end
+
+  defp in_context(context, function) do
+    task =
+      Task.async(fn ->
+        Decimal.Context.set(context)
+        function.()
+      end)
+
+    Task.await(task)
+  end
+
+  property "add/2, sub/2 and mult/2 are exact" do
+    check all(left <- decimal(), right <- decimal(), max_runs: 2_000) do
+      expected =
+        in_context(@exact_context, fn ->
+          {Decimal.add(left, right), Decimal.sub(left, right), Decimal.mult(left, right)}
+        end)
+
+      assert {
+               Money.Arithmetic.add(left, right),
+               Money.Arithmetic.sub(left, right),
+               Money.Arithmetic.mult(left, right)
+             } == {{:ok, elem(expected, 0)}, {:ok, elem(expected, 1)}, {:ok, elem(expected, 2)}}
+    end
+  end
+
+  # Money rounds with banker's rounding, not Decimal's default `:half_up`.
+  property "div/2 gives what Decimal.div/2 gives in the default context with :half_even" do
+    check all(dividend <- decimal(), divisor <- decimal(), divisor.coef != 0, max_runs: 2_000) do
+      context = %Decimal.Context{rounding: :half_even}
+      expected = in_context(context, fn -> Decimal.div(dividend, divisor) end)
+      assert Money.Arithmetic.div(dividend, divisor) == {:ok, expected}
+    end
+  end
+
+  test "the results do not depend on the caller's Decimal context" do
+    context = %Decimal.Context{precision: 3, rounding: :down, traps: [:inexact, :rounded]}
+
+    results =
+      in_context(context, fn ->
+        {Money.Arithmetic.add(Decimal.new("1234.56"), Decimal.new("0.01")),
+         Money.Arithmetic.mult(Decimal.new("1234.56"), Decimal.new("3")),
+         Money.Arithmetic.div(Decimal.new("2"), Decimal.new("3"))}
+      end)
+
+    assert results ==
+             {{:ok, Decimal.new("1234.57")}, {:ok, Decimal.new("3703.68")},
+              {:ok, Decimal.new("0.6666666666666666666666666666666667")}}
+  end
+
+  # A 35-digit exact quotient ending in 5 is a tie at 34 digits, which
+  # banker's rounding settles on the even digit.
+  test "div/2 rounds a tie to even" do
+    assert Money.Arithmetic.div(
+             Decimal.new(1, 12_345_678_901_234_567_890_123_456_789_012_345, 0),
+             Decimal.new(1)
+           ) ==
+             {:ok, Decimal.new("1.234567890123456789012345678901234E+34")}
+
+    assert Money.Arithmetic.div(
+             Decimal.new(1, 12_345_678_901_234_567_890_123_456_789_012_335, 0),
+             Decimal.new(1)
+           ) ==
+             {:ok, Decimal.new("1.234567890123456789012345678901234E+34")}
+
+    assert Money.Arithmetic.div(
+             Decimal.new(-1, 12_345_678_901_234_567_890_123_456_789_012_355, 0),
+             Decimal.new(1)
+           ) ==
+             {:ok, Decimal.new("-1.234567890123456789012345678901236E+34")}
+  end
+
+  test "keeps every digit of wide amounts" do
+    wide = Decimal.new(1, Integer.pow(10, 40) + 1, -2)
+
+    assert Money.Arithmetic.add(wide, wide) ==
+             {:ok, Decimal.new(1, 2 * (Integer.pow(10, 40) + 1), -2)}
+
+    assert Money.Arithmetic.mult(wide, wide) ==
+             {:ok, Decimal.new(1, (Integer.pow(10, 40) + 1) ** 2, -4)}
+  end
+
+  test "zero signs follow Decimal" do
+    assert Money.Arithmetic.add(Decimal.new("-0"), Decimal.new("-0.0")) ==
+             {:ok, Decimal.new("-0.0")}
+
+    assert Money.Arithmetic.add(Decimal.new("-1"), Decimal.new("1")) == {:ok, Decimal.new("0")}
+    assert Money.Arithmetic.sub(Decimal.new("-0"), Decimal.new("0")) == {:ok, Decimal.new("-0")}
+    assert Money.Arithmetic.mult(Decimal.new("-0"), Decimal.new("2")) == {:ok, Decimal.new("-0")}
+
+    assert Money.Arithmetic.div(Decimal.new("0.00"), Decimal.new("-7")) ==
+             {:ok, Decimal.new("-0.00")}
+  end
+
+  test "returns an error for an exponent out of range" do
+    for operation <- [:add, :sub, :mult, :div] do
+      assert apply(Money.Arithmetic, operation, [Decimal.new(1, 1, 6145), Decimal.new(1)]) ==
+               {:error, :exponent_out_of_range}
+
+      assert apply(Money.Arithmetic, operation, [Decimal.new(1), Decimal.new(1, 1, -6177)]) ==
+               {:error, :exponent_out_of_range}
+    end
+
+    assert Money.Arithmetic.mult(Decimal.new(1, 1, 6000), Decimal.new(1, 1, 1000)) ==
+             {:error, :exponent_out_of_range}
+
+    assert Money.Arithmetic.div(Decimal.new(1, 1, -6000), Decimal.new(1, 1, 1000)) ==
+             {:error, :exponent_out_of_range}
+  end
+
+  test "returns an error for an argument that is not finite" do
+    for operation <- [:add, :sub, :mult, :div], value <- ["NaN", "Infinity", "-Infinity"] do
+      assert apply(Money.Arithmetic, operation, [Decimal.new(value), Decimal.new(1)]) ==
+               {:error, :not_finite}
+
+      assert apply(Money.Arithmetic, operation, [Decimal.new(1), Decimal.new(value)]) ==
+               {:error, :not_finite}
+    end
+  end
+
+  test "div/2 returns an error for a zero divisor" do
+    for divisor <- ["0", "-0.00"] do
+      assert Money.Arithmetic.div(Decimal.new(1), Decimal.new(divisor)) ==
+               {:error, :division_by_zero}
+    end
+  end
+end

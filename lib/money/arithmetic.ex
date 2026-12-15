@@ -1,0 +1,311 @@
+defmodule Money.Arithmetic do
+  @moduledoc """
+  Decimal arithmetic for `Money` that does not depend on the caller's
+  `Decimal.Context`.
+
+  `add/2`, `sub/2` and `mult/2` are exact: they work on the integer
+  coefficients and exponents of their arguments, so no digit is ever
+  lost, whatever the precision of the amounts. `div/2` cannot always be
+  exact, so it rounds its quotient to 34 significant digits, the
+  precision of Decimal's default context, with banker's rounding
+  (`:half_even`), Money's default rounding mode. It gives the same
+  result as `Decimal.div/2` in a default context whose rounding is
+  `:half_even`.
+
+  The functions take finite `t:Decimal.t/0` values, whose exponents lie
+  between -6176 and 6144 (the bounds of Decimal's default context), and
+  return `{:ok, decimal}` or `{:error, reason}` with an atom reason.
+  `Money.add/2`, `Money.sub/2`, `Money.mult/2` and `Money.div/2` call
+  them and turn the reasons into messages.
+
+  Being pure functions of their arguments, they are also what the Lynx
+  laws in `laws/` state properties of.
+
+  """
+
+  # Decimal's default context: 34 digits, exponents from etiny (-6176)
+  # to emax (6144). A quotient is rounded with banker's rounding, Money's
+  # default, not Decimal's `:half_up`.
+  @precision 34
+  @minimum_exponent -6176
+  @maximum_exponent 6144
+
+  @typedoc "The reason an operation returns an error."
+  @type reason :: :not_finite | :exponent_out_of_range | :division_by_zero
+
+  @doc """
+  Adds two decimals exactly.
+
+  ### Arguments
+
+  * `left` and `right` are finite `t:Decimal.t/0` values.
+
+  ### Returns
+
+  * `{:ok, sum}` where `sum` has the smaller of the two exponents, or
+
+  * `{:error, reason}` if an argument is not finite or an exponent is
+    out of range.
+
+  ### Example
+
+      iex> Money.Arithmetic.add(Decimal.new("1.25"), Decimal.new("-0.5"))
+      {:ok, Decimal.new("0.75")}
+
+  """
+  @spec add(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
+  def add(%Decimal{} = left, %Decimal{} = right) do
+    with :ok <- check_operand(left),
+         :ok <- check_operand(right) do
+      exp = Kernel.min(left.exp, right.exp)
+      sum = signed_coef(left, exp) + signed_coef(right, exp)
+      {:ok, %Decimal{sign: sum_sign(sum, left.sign, right.sign), coef: abs(sum), exp: exp}}
+    end
+  end
+
+  @doc """
+  Subtracts one decimal from another exactly.
+
+  ### Arguments
+
+  * `left` and `right` are finite `t:Decimal.t/0` values.
+
+  ### Returns
+
+  * `{:ok, difference}` where `difference` has the smaller of the two
+    exponents, or
+
+  * `{:error, reason}` if an argument is not finite or an exponent is
+    out of range.
+
+  ### Example
+
+      iex> Money.Arithmetic.sub(Decimal.new("1.25"), Decimal.new("0.5"))
+      {:ok, Decimal.new("0.75")}
+
+  """
+  @spec sub(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
+  def sub(%Decimal{} = left, %Decimal{sign: sign} = right) do
+    add(left, %{right | sign: -sign})
+  end
+
+  @doc """
+  Multiplies two decimals exactly.
+
+  ### Arguments
+
+  * `left` and `right` are finite `t:Decimal.t/0` values.
+
+  ### Returns
+
+  * `{:ok, product}` where `product`'s exponent is the sum of the two
+    exponents, or
+
+  * `{:error, reason}` if an argument is not finite or an exponent,
+    of an argument or of the product, is out of range.
+
+  ### Example
+
+      iex> Money.Arithmetic.mult(Decimal.new("1.25"), Decimal.new("0.5"))
+      {:ok, Decimal.new("0.625")}
+
+  """
+  @spec mult(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
+  def mult(%Decimal{} = left, %Decimal{} = right) do
+    with :ok <- check_operand(left),
+         :ok <- check_operand(right) do
+      result(left.sign * right.sign, left.coef * right.coef, left.exp + right.exp)
+    end
+  end
+
+  @doc """
+  Divides one decimal by another, rounding the quotient to 34
+  significant digits with banker's rounding (`:half_even`).
+
+  An exact quotient of at most 34 digits is returned exactly, with the
+  exponent nearest to the difference of the two exponents that holds
+  it, as in `Decimal.div/2`.
+
+  ### Arguments
+
+  * `dividend` and `divisor` are finite `t:Decimal.t/0` values, and
+    `divisor` is not zero.
+
+  ### Returns
+
+  * `{:ok, quotient}`, or
+
+  * `{:error, reason}` if an argument is not finite, `divisor` is zero,
+    or an exponent, of an argument or of the quotient, is out of range.
+
+  ### Examples
+
+      iex> Money.Arithmetic.div(Decimal.new("200"), Decimal.new("2"))
+      {:ok, Decimal.new("100")}
+
+      iex> Money.Arithmetic.div(Decimal.new("2"), Decimal.new("3"))
+      {:ok, Decimal.new("0.6666666666666666666666666666666667")}
+
+  """
+  @spec div(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
+  def div(%Decimal{} = dividend, %Decimal{} = divisor) do
+    with :ok <- check_operand(dividend),
+         :ok <- check_operand(divisor),
+         :ok <- check_divisor(divisor) do
+      sign = dividend.sign * divisor.sign
+      quotient(sign, dividend.coef, divisor.coef, dividend.exp - divisor.exp)
+    end
+  end
+
+  defp check_divisor(%Decimal{coef: 0}) do
+    {:error, :division_by_zero}
+  end
+
+  defp check_divisor(_divisor) do
+    :ok
+  end
+
+  defp quotient(sign, 0, _divisor_coef, ideal_exp) do
+    result(sign, 0, ideal_exp)
+  end
+
+  # As `Decimal.div/2`: scale the dividend to between one and ten times
+  # the divisor, take `@precision + 1` quotient digits, strip the
+  # trailing zeros of an exact quotient but never past the ideal
+  # exponent, then round to `@precision` digits. A nonzero remainder
+  # means the quotient lies beyond its last digit, so a dropped 5 is
+  # above a tie, not on one.
+  defp quotient(sign, dividend_coef, divisor_coef, ideal_exp) do
+    {dividend_coef, divisor_coef, adjust} = align(dividend_coef, divisor_coef)
+    scaled = dividend_coef * Integer.pow(10, @precision)
+    digits = Kernel.div(scaled, divisor_coef)
+    remainder = rem(scaled, divisor_coef)
+    {coef, shift} = exact_digits(digits, remainder, adjust + @precision)
+    {coef, exp} = round_to_precision(coef, ideal_exp - shift, remainder != 0)
+
+    result(sign, coef, exp)
+  end
+
+  defp align(dividend_coef, divisor_coef) do
+    shift = digit_count(divisor_coef) - digit_count(dividend_coef)
+
+    {dividend_coef, divisor_coef} =
+      if shift >= 0 do
+        {dividend_coef * Integer.pow(10, shift), divisor_coef}
+      else
+        {dividend_coef, divisor_coef * Integer.pow(10, -shift)}
+      end
+
+    if dividend_coef < divisor_coef do
+      {dividend_coef * 10, divisor_coef, shift + 1}
+    else
+      {dividend_coef, divisor_coef, shift}
+    end
+  end
+
+  defp exact_digits(digits, remainder, shift) when remainder != 0 or shift < 0 do
+    {digits, shift}
+  end
+
+  defp exact_digits(digits, _remainder, shift) do
+    strip = Kernel.min(trailing_zeros(digits, 0), shift)
+    {Kernel.div(digits, Integer.pow(10, strip)), shift - strip}
+  end
+
+  defp round_to_precision(coef, exp, beyond?) do
+    drop = digit_count(coef) - @precision
+
+    if drop > 0 do
+      round_half_even(coef, exp, drop, beyond?)
+    else
+      {coef, exp}
+    end
+  end
+
+  defp round_half_even(coef, exp, drop, beyond?) do
+    unit = Integer.pow(10, drop)
+    kept = Kernel.div(coef, unit)
+    kept = kept + half_even_increment(2 * rem(coef, unit), unit, beyond?, kept)
+
+    if kept == Integer.pow(10, @precision) do
+      {Kernel.div(kept, 10), exp + drop + 1}
+    else
+      {kept, exp + drop}
+    end
+  end
+
+  # Twice the dropped digits against the unit decides; on a tie, a
+  # quotient beyond its digits rounds up and an exact one to even.
+  defp half_even_increment(twice, unit, _beyond?, _kept) when twice > unit do
+    1
+  end
+
+  defp half_even_increment(twice, unit, _beyond?, _kept) when twice < unit do
+    0
+  end
+
+  defp half_even_increment(_twice, _unit, true, _kept) do
+    1
+  end
+
+  defp half_even_increment(_twice, _unit, false, kept) do
+    rem(kept, 2)
+  end
+
+  defp trailing_zeros(integer, count) when integer > 0 and rem(integer, 10) == 0 do
+    trailing_zeros(Kernel.div(integer, 10), count + 1)
+  end
+
+  defp trailing_zeros(_integer, count) do
+    count
+  end
+
+  defp digit_count(integer) do
+    byte_size(Integer.to_string(integer))
+  end
+
+  defp check_operand(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) do
+    if exp in @minimum_exponent..@maximum_exponent do
+      :ok
+    else
+      {:error, :exponent_out_of_range}
+    end
+  end
+
+  defp check_operand(_decimal) do
+    {:error, :not_finite}
+  end
+
+  defp result(sign, coef, exp) do
+    if exp in @minimum_exponent..@maximum_exponent do
+      {:ok, %Decimal{sign: sign, coef: coef, exp: exp}}
+    else
+      {:error, :exponent_out_of_range}
+    end
+  end
+
+  # The coefficient, signed and scaled to `exp`, which is at most the
+  # decimal's own exponent.
+  defp signed_coef(%Decimal{sign: sign, coef: coef, exp: own_exp}, exp) do
+    sign * coef * Integer.pow(10, own_exp - exp)
+  end
+
+  # A zero sum is negative only when both addends are negative, as in
+  # Decimal under every rounding mode but `:floor`.
+  defp sum_sign(0, -1, -1) do
+    -1
+  end
+
+  defp sum_sign(0, _left_sign, _right_sign) do
+    1
+  end
+
+  defp sum_sign(sum, _left_sign, _right_sign) when sum < 0 do
+    -1
+  end
+
+  defp sum_sign(_sum, _left_sign, _right_sign) do
+    1
+  end
+end

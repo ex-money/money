@@ -34,19 +34,22 @@ defmodule MoneySpreadIntegerTest do
     end
   end
 
-  test "Money.spread/3 returns the error the arithmetic gives" do
+  test "Money.spread/3 does not depend on the caller's Decimal context" do
     task =
       Task.async(fn ->
-        Decimal.Context.set(%Decimal.Context{precision: 3, traps: [:rounded]})
+        Decimal.Context.set(%Decimal.Context{precision: 3, traps: [:rounded, :inexact]})
 
         for portions <- @portions do
           Money.spread(Money.new(:USD, "1234"), portions)
         end
       end)
 
-    for result <- Task.await(task) do
-      assert {:error, {ArgumentError, "Cannot " <> _}} = result
-    end
+    expected =
+      for portions <- @portions do
+        Money.spread(Money.new(:USD, "1234"), portions)
+      end
+
+    assert Task.await(task) == expected
   end
 
   test "Money.spread/3 returns the error for an amount that cannot be rounded" do

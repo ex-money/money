@@ -14,13 +14,15 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.round/2` returns `{:error, {exception, message}}` where it raised: for an invalid `:rounding_mode` or options, `:currency_digits` above 6143, an infinite amount and a value that is not a money. It rounds with integers alone, so amounts wider than the Decimal precision round exactly and the caller's `Decimal.Context` no longer matters.
 
-* `Money.div/2` returns `{:error, {exception, message}}` where it raised: for a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses or the caller's context traps.
+* `Money.div/2` returns `{:error, {exception, message}}` where it raised: for a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a quotient whose exponent is out of range.
 
 * `Money.put_fraction/2` keeps the integer part and sign and uses the currency's digits, so USD 2.51 with 99 is 2.99 (was 3.99), USD 1.99 with 0 is 1.00 (was 2.0) and KWD 2.4 with 50 is 2.050 (was 2.95). It returns an error for a fraction outside 0 to `10^digits - 1`, an infinite amount or a value that is not a money.
 
-* `Money.add/2`, `Money.sub/2` and `Money.mult/2` return `{:error, {exception, message}}` where they raised: for a value that is not a money, an amount that is not a `Decimal`, and an operation Decimal refuses (±Infinity less ±Infinity) or the caller's context traps.
+* `Money.add/2`, `Money.sub/2` and `Money.mult/2` return `{:error, {exception, message}}` where they raised: for a value that is not a money, an amount that is not a `Decimal`, an operation Decimal refuses (±Infinity less ±Infinity) and a result whose exponent is out of range.
 
-* `Money.spread/3` returns the error `Money.round/2` gives for an invalid `:rounding_mode`, `:currency_digits` or options list, and the error an operation gives in the caller's `Decimal.Context`, where it raised.
+* `Money.spread/3` returns the error `Money.round/2` gives for an invalid `:rounding_mode`, `:currency_digits` or options list, where it raised.
+
+* `Money.add/2`, `Money.sub/2` and `Money.mult/2` are exact and `Money.div/2` rounds to 34 digits with banker's rounding, whatever the caller's `Decimal.Context`, through the new `Money.Arithmetic`. `Money.to_currency/3` rounds a conversion once, so `:ABCD` 10 at 10 to the dollar is USD 1 (was 1.0).
 
 * `Money.spread/3` returns `{:error, {exception, message}}` where it raised: for a count of portions below one, an empty list, portions that sum to zero, a mix of numbers and monies or monies in more than one currency, and an amount that is not a money.
 
