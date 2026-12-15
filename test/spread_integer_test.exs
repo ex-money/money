@@ -58,4 +58,11 @@ defmodule MoneySpreadIntegerTest do
                Money.spread(%Money{currency: :USD, amount: Decimal.new("Infinity")}, portions)
     end
   end
+
+  test "Money.spread/3 returns an error for a count of portions below one" do
+    for portions <- [0, -1, -100] do
+      assert {:error, {ArgumentError, "Cannot spread money across " <> _}} =
+               Money.spread(Money.new(:USD, 10), portions)
+    end
+  end
 end

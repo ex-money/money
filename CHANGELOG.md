@@ -22,6 +22,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.spread/3` returns the error `Money.round/2` gives for an invalid `:rounding_mode`, `:currency_digits` or options list, and the error an operation gives in the caller's `Decimal.Context`, where it raised.
 
+* `Money.spread/3` returns `{:error, {exception, message}}` where it raised: for a count of portions below one, an empty list, portions that sum to zero, a mix of numbers and monies or monies in more than one currency, and an amount that is not a money.
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

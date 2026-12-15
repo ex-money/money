@@ -61,9 +61,10 @@ defmodule Money.CoverageTest do
       assert Money.spread([], 3) == []
     end
 
-    test "raises when the amount is not a Money" do
-      assert_raise RuntimeError, ~r/must be Money/, fn ->
-        Money.spread("not money", 3)
+    test "returns an error when the amount is not a Money" do
+      for amount <- ["not money", nil, 10, Decimal.new(10)] do
+        assert {:error, {Money.Invalid, "Cannot spread " <> _}} = Money.spread(amount, 3)
+        assert {:error, {Money.Invalid, "Cannot spread " <> _}} = Money.spread(amount, [1, 2])
       end
     end
   end

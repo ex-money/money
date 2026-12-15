@@ -2473,8 +2473,10 @@ defmodule Money do
 
     * `amount` is any `t:Money.t/0`.
 
-    * `portions` may be a list of `t:Money.t/0`, a list of numbers, or an integer
-      into which the `money` is spread.
+    * `portions` may be a non-empty list of `t:Money.t/0` in one currency,
+      a non-empty list of numbers, or a positive integer number of equal
+      portions into which the `money` is spread. The portions must not
+      sum to zero.
 
     * `options` is a keyword list of options, which will be applied to
       `Money.round/2`.
@@ -2500,10 +2502,13 @@ defmodule Money do
 
   * a list of `t:Money.t/0` whose sum equals the original amount, or
 
-  * `{:error, {exception, message}}` if the money cannot be rounded
-    (its currency cannot be resolved or its amount is infinite), an
-    option is invalid for `Money.round/2`, or the arithmetic fails in
-    the caller's `Decimal.Context`.
+  * `{:error, {exception, message}}` if `amount` is not a
+    `t:Money.t/0`, the portions are invalid (a count below one, an
+    empty list, a mix of numbers and monies, monies in more than one
+    currency, or portions that sum to zero), the money cannot be
+    rounded (its currency cannot be resolved or its amount is
+    infinite), an option is invalid for `Money.round/2`, or the
+    arithmetic fails in the caller's `Decimal.Context`.
 
   ### Examples
 
@@ -2517,12 +2522,12 @@ defmodule Money do
       [Money.new(:USD, "0.67"), Money.new(:USD, "0.66"), Money.new(:USD, "0.67")]
 
   """
-  @spec spread(Money.t(), list(Money.t()) | list(number()) | integer(), Keyword.t()) ::
+  @spec spread(Money.t(), [Money.t(), ...] | [number(), ...] | pos_integer(), Keyword.t()) ::
           list(Money.t()) | {:error, {module(), String.t()}}
   def spread(amount, portions, options \\ [])
   def spread([], _, _), do: []
 
-  def spread(amount, portions, options) when is_integer(portions) do
+  def spread(%Money{} = amount, portions, options) when is_integer(portions) and portions > 0 do
     spread(amount, List.duplicate(1, portions), options)
   end
 
@@ -2538,7 +2543,17 @@ defmodule Money do
     end
   end
 
-  def spread(_, _, _), do: raise("Amount to spread must be Money.t()")
+  def spread(%Money{}, portions, _options) when is_integer(portions) do
+    {:error, {ArgumentError, "Cannot spread money across #{portions} portions"}}
+  end
+
+  def spread(%Money{}, portions, _options) do
+    {:error, {ArgumentError, "Cannot spread money across #{inspect(portions)}"}}
+  end
+
+  def spread(other, _portions, _options) do
+    {:error, {Money.Invalid, "Cannot spread #{inspect(other)}"}}
+  end
 
   # Returns `{:ok, {shares, remaining, total}}`, or the first error that
   # rounding a share (invalid options) or the arithmetic (a trap in the
@@ -2565,6 +2580,14 @@ defmodule Money do
     end
   end
 
+  defp prop_remaining(_partial_sum, %Money{amount: %Decimal{coef: 0}}) do
+    {:error, {ArgumentError, "Cannot spread money across portions that sum to zero"}}
+  end
+
+  defp prop_remaining(_partial_sum, total) when is_number(total) and total == 0 do
+    {:error, {ArgumentError, "Cannot spread money across portions that sum to zero"}}
+  end
+
   defp prop_remaining(%Money{} = partial_sum, total) do
     decimal_result(
       fn -> Decimal.div(to_decimal(partial_sum), to_decimal(total)) end,
@@ -2576,12 +2599,19 @@ defmodule Money do
     {:ok, partial_sum / total}
   end
 
-  defp spread_sum(%Money{} = head, sum) do
+  # Portions are all numbers, or all monies in one currency.
+  defp spread_sum(%Money{currency: currency} = head, %Money{currency: currency} = sum) do
     add(head, sum)
   end
 
-  defp spread_sum(head, sum) do
+  defp spread_sum(head, sum) when is_number(head) and is_number(sum) do
     {:ok, head + sum}
+  end
+
+  defp spread_sum(head, _sum) do
+    {:error,
+     {ArgumentError,
+      "Portions must all be numbers or all be monies of one currency. Found #{inspect(head)}"}}
   end
 
   defp spread_zero(%Money{} = head), do: zero(head)
