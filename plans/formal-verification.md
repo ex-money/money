@@ -167,7 +167,7 @@ The spike set this up on this branch, following Localize:
 
 * **The first law** — `integer_compare/3` in `laws/money_laws_test.exs`: for every atom currency and every pair of integers, `Money.compare/2` of the two monies is the integers' order. It builds the monies as structs, cuts off Decimal's coercion and error paths and `inspect/1`, and proves a reduction lemma from `Money.compare/2` to `Decimal.compare/2` before Lynx's own Decimal case analysis. `MIX_ENV=laws mix test` proves it in about 15 seconds uncached.
 
-* **Not done yet** — a `laws` CI job on the lint row with `leanprover/lean-action`, as Localize's `ci.yml` has.
+* **The `laws` CI job** — in `.github/workflows/ci.yml`, on the lint toolchain (Elixir 1.20.5 on OTP 29.2) only, installing Elan with `leanprover/lean-action` from `lean-toolchain`, caching `deps` and `_build` under a key that names the Lean toolchain as well as Elixir and OTP, and running `MIX_ENV=laws mix test`.
 
 ## Tasks
 
@@ -178,8 +178,6 @@ The spike set this up on this branch, following Localize:
 * [ ] **Decide the split contract** — the sign of a negative money's remainder, and an error or a raise for zero parts and an unknown currency.
 
 * [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
-
-* [ ] **Add the `laws` CI job** — on the lint toolchain, installing Elan from `lean-toolchain` and caching `deps` and `_build` with a key that names the Lean toolchain as well as Elixir and OTP.
 
 * [ ] **Extract the pure rounding core** — public `@doc false` functions over a `%Localize.Currency{}` struct, errors returned as data, `Money.round/2` a wrapper; with the invariant predicate and its data test over all CLDR currencies.
 
@@ -192,6 +190,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
 
 ### Done
+
+* [x] **Add the `laws` CI job** — on the lint toolchain, Elan from `lean-toolchain` through `leanprover/lean-action`, `deps` and `_build` cached under a key naming Lean, Elixir and OTP. 2026-12-15, branch `formal-verification`.
 
 * [x] **Update Decimal to 3.2.1** — clears EEF-CVE-2026-137152 from the lock; the full suite and the `compare` law pass against it. 2026-12-15, branch `formal-verification`.
 

@@ -33,23 +33,23 @@ jobs:
           - elixir: "1.17.3-otp-26"
             otp: "26.2.5.21"
           - elixir: "1.17.3-otp-27"
-            otp: "27.3.4.20"
+            otp: "27.3.4.21"
           - elixir: "1.18.6-otp-26"
             otp: "26.2.5.21"
           - elixir: "1.18.6-otp-27"
-            otp: "27.3.4.20"
+            otp: "27.3.4.21"
           - elixir: "1.19.7-otp-26"
             otp: "26.2.5.21"
           - elixir: "1.19.7-otp-27"
-            otp: "27.3.4.20"
+            otp: "27.3.4.21"
           - elixir: "1.19.7-otp-28"
-            otp: "28.5.0.9"
+            otp: "28.5.0.10"
           - elixir: "1.20.5-otp-27"
-            otp: "27.3.4.20"
+            otp: "27.3.4.21"
           - elixir: "1.20.5-otp-28"
-            otp: "28.5.0.9"
+            otp: "28.5.0.10"
           - elixir: "1.20.5-otp-29"
-            otp: "29.1.3"
+            otp: "29.2"
             lint: true
     steps:
       - name: Checkout
@@ -132,11 +132,11 @@ jobs:
         include:
           - name: latest
             elixir: "1.20.5-otp-29"
-            otp: "29.1.3"
+            otp: "29.2"
             decimal: ""
           - name: Decimal 3.1
             elixir: "1.20.5-otp-29"
-            otp: "29.1.3"
+            otp: "29.2"
             decimal: "~> 3.1.0"
     steps:
       - name: Checkout
@@ -162,4 +162,61 @@ jobs:
         run: mix compile --warnings-as-errors
 
       - name: Run tests
+        run: mix test
+
+  # Proves the Lynx laws in laws/ (plans/formal-verification.md) with
+  # Lean. Only the `:laws` environment declares Lynx, so the jobs above
+  # never fetch it or need Lean. Proofs follow the compiled code, so they
+  # run on the lint row's toolchain alone. Lynx builds its Lean library
+  # (deps/lynx/Lean/.lake) when it compiles, so the cache key names the
+  # Lean toolchain as well as Elixir and OTP.
+  laws:
+    name: "Laws / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}"
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: laws
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: "1.20.5-otp-29"
+            otp: "29.2"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+
+      # Installs Elan and the toolchain the root lean-toolchain file names;
+      # Lynx's build runs lake itself.
+      - name: Set up Lean
+        uses: leanprover/lean-action@v1
+        with:
+          auto-config: "false"
+          build: "false"
+          test: "false"
+          use-github-cache: "false"
+
+      - name: Restore dependency cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: laws-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('mix.lock') }}
+          restore-keys: |
+            laws-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('lean-toolchain') }}-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      # Every test in laws/ is a law, so the whole suite is run.
+      - name: Prove the laws
         run: mix test
