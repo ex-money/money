@@ -1430,16 +1430,25 @@ defmodule Money do
 
   > Note that dividing one %Money{} by another is not supported.
 
+  The division follows the caller's `Decimal.Context`, so its precision
+  and rounding apply to the result.
+
   ### Returns
 
-  * `{:ok, money}` or
+  * `{:ok, money}`, or
 
-  * `{:error, reason}`
+  * `{:error, {exception, message}}` if `number` is zero or not a
+    number, `money` is not a `t:Money.t/0` with a `Decimal` amount,
+    or `Decimal.div/2` cannot divide (±Infinity by ±Infinity, or a
+    signal the caller's `Decimal.Context` traps).
 
   ### Examples
 
       iex> Money.div Money.new(:USD, 200), 2
       {:ok, Money.new(:USD, 100)}
+
+      iex> Money.div(Money.new(:USD, 200), 0)
+      {:error, {ArgumentError, "Cannot divide money by zero"}}
 
       iex> Money.div(Money.new(:USD, 200), "xx")
       {:error, {ArgumentError, "Cannot divide money by \\"xx\\""}}
@@ -1448,20 +1457,43 @@ defmodule Money do
   @spec div(Money.t(), multiplier()) ::
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def div(%Money{amount: amount} = money, number) when is_integer(number) do
-    {:ok, %{money | amount: Decimal.div(amount, Decimal.new(number))}}
+  def div(%Money{amount: %Decimal{}} = money, number) when is_integer(number) do
+    divide(money, Decimal.new(number), number)
   end
 
-  def div(%Money{amount: amount} = money, number) when is_float(number) do
-    {:ok, %{money | amount: Decimal.div(amount, Decimal.from_float(number))}}
+  def div(%Money{amount: %Decimal{}} = money, number) when is_float(number) do
+    divide(money, Decimal.from_float(number), number)
   end
 
-  def div(%Money{amount: amount} = money, %Decimal{} = number) do
-    {:ok, %{money | amount: Decimal.div(amount, number)}}
+  def div(%Money{amount: %Decimal{}} = money, %Decimal{} = number) do
+    divide(money, number, number)
   end
 
-  def div(%Money{}, other) do
+  def div(%Money{amount: %Decimal{}}, other) do
     {:error, {ArgumentError, "Cannot divide money by #{inspect(other)}"}}
+  end
+
+  def div(%Money{amount: amount}, _number) do
+    {:error, {Money.InvalidAmountError, "Cannot divide amount #{inspect(amount)}"}}
+  end
+
+  def div(other, _number) do
+    {:error, {Money.Invalid, "Cannot divide #{inspect(other)}"}}
+  end
+
+  defp divide(_money, %Decimal{coef: 0}, _number) do
+    {:error, {ArgumentError, "Cannot divide money by zero"}}
+  end
+
+  # `Decimal.div/2` raises for an invalid operation (±Infinity by
+  # ±Infinity) and for any signal the caller's `Decimal.Context` traps,
+  # and has no form that returns an error instead.
+  defp divide(%Money{amount: amount} = money, divisor, number) do
+    {:ok, %{money | amount: Decimal.div(amount, divisor)}}
+  rescue
+    error in Decimal.Error ->
+      message = "Cannot divide money by #{inspect(number)}: #{Exception.message(error)}"
+      {:error, {ArgumentError, message}}
   end
 
   @doc """
@@ -1491,7 +1523,7 @@ defmodule Money do
   """
   @spec div!(Money.t(), multiplier()) :: Money.t() | none()
 
-  def div!(%Money{} = money, number) do
+  def div!(money, number) do
     case Money.div(money, number) do
       {:ok, result} -> result
       {:error, {exception, message}} -> raise exception, message

@@ -14,6 +14,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.round/2` returns `{:error, {exception, message}}` where it raised: for an invalid `:rounding_mode` or options, `:currency_digits` above 6143, an infinite amount and a value that is not a money. It rounds with integers alone, so amounts wider than the Decimal precision round exactly and the caller's `Decimal.Context` no longer matters.
 
+* `Money.div/2` returns `{:error, {exception, message}}` where it raised: for a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses or the caller's context traps.
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

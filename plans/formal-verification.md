@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2` and `split/3` defects are fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2`, `split/3` and `div/2` defects are fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -43,7 +43,7 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2` and `split/3` defects are fixed for 6.4.1.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2`, `split/3` and `div/2` defects are fixed for 6.4.1.
 
 ### `Money.round/2`
 
@@ -63,7 +63,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 * **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Whether Money should pin its own context is Kip's decision.
 
-* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`.
+* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`. Fixed for 6.4.1: a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses (±Infinity by ±Infinity) or the caller's context traps return `{:error, …}`. The division still follows the caller's context.
 
 ### `Money.put_fraction/2`
 
@@ -83,7 +83,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 ### Code
 
-`Money.round/2`, `round_to_decimal_digits/2`, `round_to_nearest/2`, `do_round_to_nearest/4`, `increment_from_options/2` and `digits_from_options/2` in `lib/money.ex`, over `Decimal.round/3`, `Decimal.div/2` and `Decimal.mult/2`.
+`Money.round/2`, `round_money/2`, `round_amount/4`, `scaled_fraction/3`, `increments_away/5`, `tie_away/2`, `increment_from_options/2`, `rounding_mode_from_options/1` and `digits_from_options/2` in `lib/money.ex`. Since 6.4.1 they use integers alone, with `Decimal.new/3` to build the result.
 
 ### Properties
 
@@ -181,11 +181,11 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
-* [ ] **Fix the `div/2` totality defect** — `div/2` returns `{:error, …}` rather than raise for a zero divisor.
-
 * [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
 
 ### Done
+
+* [x] **Fix the `div/2` totality defect** — a zero divisor, a value that is not a money, a non-`Decimal` amount and a division Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the `round/2` totality defects** — invalid options, out-of-range digits and exponents, infinite amounts and values that are not a money return `{:error, …}`; rounding uses integers alone. 2026-12-15, branch `formal-verification`, for 6.4.1.
 

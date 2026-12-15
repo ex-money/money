@@ -342,6 +342,53 @@ defmodule MoneyTest do
     end
   end
 
+  test "Money.div/2 returns an error for a zero divisor" do
+    for money <- [Money.new(:USD, 200), Money.new(:USD, 0)],
+        divisor <- [0, 0.0, -0.0, Decimal.new(0), Decimal.new("-0.00")] do
+      assert Money.div(money, divisor) ==
+               {:error, {ArgumentError, "Cannot divide money by zero"}}
+    end
+
+    assert_raise ArgumentError, "Cannot divide money by zero", fn ->
+      Money.div!(Money.new(:USD, 200), 0)
+    end
+  end
+
+  test "Money.div/2 returns an error when Decimal cannot divide" do
+    infinite = %Money{currency: :USD, amount: Decimal.new("Infinity")}
+
+    assert {:error, {ArgumentError, "Cannot divide money by Decimal.new(\"Infinity\"): " <> _}} =
+             Money.div(infinite, Decimal.new("Infinity"))
+  end
+
+  # Decimal still divides in the caller's context, but its traps return
+  # an error rather than raise.
+  test "Money.div/2 returns an error for a trap in the caller's Decimal context" do
+    task =
+      Task.async(fn ->
+        Decimal.Context.set(%Decimal.Context{traps: [:inexact]})
+        {Money.div(Money.new(:USD, 200), 3), Money.div(Money.new(:USD, 200), 2)}
+      end)
+
+    assert {{:error, {ArgumentError, "Cannot divide money by 3: inexact"}},
+            {:ok, %Money{amount: amount}}} = Task.await(task)
+
+    assert Decimal.equal?(amount, 100)
+  end
+
+  test "Money.div/2 returns an error for something that is not a money" do
+    for value <- [:bogus, nil, Decimal.new(1), %{currency: :USD, amount: 1}] do
+      assert {:error, {Money.Invalid, "Cannot divide " <> _}} = Money.div(value, 2)
+    end
+
+    assert {:error, {Money.InvalidAmountError, "Cannot divide amount nil"}} =
+             Money.div(%Money{currency: :USD, amount: nil}, 2)
+
+    assert_raise Money.Invalid, fn ->
+      Money.div!(:bogus, 2)
+    end
+  end
+
   test "Two %Money{} with different currencies are not equal" do
     m1 = Money.new(:USD, 250)
     m2 = Money.new(:JPY, 250)
