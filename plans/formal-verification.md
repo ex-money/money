@@ -185,7 +185,9 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
 
-* [ ] **Prove R1 to R6** — totality, digits, the chosen neighbour, idempotence, monotonicity and tokens, first over `Money.Rounding.round_decimal/4`. The proofs need lemmas that `Integer.pow/2` (through `Kernel.integer_pow/3`, as Localize's `power_lemmas`) is ten to the power, that `below_power_of_ten?/2` is `coef < 10^power`, and that `round_decimal/4` reduces to `(div(N, D) + away) * increment` at exponent `-digits`.
+* [ ] **Prove R3 to R6** — the chosen neighbour, idempotence, monotonicity and tokens, over `Money.Rounding.round_decimal/4`. `round_decimal_eval` in `laws/money/rounding_lemmas/RoundingLemmas.lean` already reduces it to `(N / D + away) * increment` at exponent `-digits`, with `scaled` the amount over the increment and `away` the mode's choice, so R3 is arithmetic on `scaled` and `away`.
+
+* [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
@@ -194,6 +196,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove R2 and R1 over `round_decimal/4`** — `round_decimal_shaped/6`: every finite amount with exponent at most 6144 and valid arguments gives `{:ok, decimal}` with the amount's sign, exponent `-digits` and a non-negative multiple of the increment; `round_decimal_refuses_large_exponents/6`: a larger exponent gives `{:error, :exponent_out_of_range}`. In `laws/money/rounding_laws_test.exs`. 2026-12-15, branch `formal-verification`.
 
 * [x] **Extract the pure rounding core** — `Money.Rounding.round_decimal/4` rounds a decimal to digits, an increment and a mode with integers, returning `{:error, atom}`; `Money.round/2` resolves the currency and options and builds the messages. 2026-12-15, branch `formal-verification`.
 
