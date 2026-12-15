@@ -389,6 +389,74 @@ defmodule MoneyTest do
     end
   end
 
+  describe "Money.add/2, Money.sub/2 and Money.mult/2" do
+    test "return an error when Decimal refuses the operation" do
+      infinite = %Money{currency: :USD, amount: Decimal.new("Infinity")}
+      negative_infinite = %Money{currency: :USD, amount: Decimal.new("-Infinity")}
+
+      assert {:error, {ArgumentError, "Cannot add monies: invalid_operation: " <> _}} =
+               Money.add(infinite, negative_infinite)
+
+      assert {:error, {ArgumentError, "Cannot subtract monies: invalid_operation: " <> _}} =
+               Money.sub(infinite, infinite)
+
+      assert {:error, {ArgumentError, "Cannot multiply money by 0: invalid_operation: " <> _}} =
+               Money.mult(infinite, 0)
+
+      assert_raise ArgumentError, ~r/Cannot add monies/, fn ->
+        Money.add!(infinite, negative_infinite)
+      end
+    end
+
+    # The operations still follow the caller's Decimal context, but its
+    # traps return an error rather than raise.
+    test "return an error for a trap in the caller's Decimal context" do
+      task =
+        Task.async(fn ->
+          Decimal.Context.set(%Decimal.Context{precision: 3, traps: [:rounded]})
+          money = Money.new(:USD, "1234")
+
+          {Money.add(money, Money.new(:USD, 1)), Money.sub(money, Money.new(:USD, 1)),
+           Money.mult(money, 3)}
+        end)
+
+      assert {{:error, {ArgumentError, "Cannot add monies: rounded"}},
+              {:error, {ArgumentError, "Cannot subtract monies: rounded"}},
+              {:error, {ArgumentError, "Cannot multiply money by 3: rounded"}}} =
+               Task.await(task)
+    end
+
+    test "return an error for something that is not a money" do
+      money = Money.new(:USD, 200)
+
+      for value <- [:bogus, nil, 1, Decimal.new(1), %{currency: :USD, amount: 1}] do
+        assert {:error, {Money.Invalid, "Cannot add " <> _}} = Money.add(money, value)
+        assert {:error, {Money.Invalid, "Cannot add " <> _}} = Money.add(value, money)
+        assert {:error, {Money.Invalid, "Cannot subtract " <> _}} = Money.sub(money, value)
+        assert {:error, {Money.Invalid, "Cannot subtract " <> _}} = Money.sub(value, money)
+        assert {:error, {Money.Invalid, "Cannot multiply " <> _}} = Money.mult(value, 2)
+      end
+
+      assert_raise Money.Invalid, fn -> Money.add!(money, :bogus) end
+      assert_raise Money.Invalid, fn -> Money.sub!(:bogus, money) end
+      assert_raise Money.Invalid, fn -> Money.mult!(:bogus, 2) end
+    end
+
+    test "return an error for an amount that is not a Decimal" do
+      money = Money.new(:USD, 200)
+      bad = %Money{currency: :USD, amount: nil}
+
+      assert {:error, {Money.InvalidAmountError, "Cannot add amount nil"}} = Money.add(money, bad)
+      assert {:error, {Money.InvalidAmountError, "Cannot add amount nil"}} = Money.add(bad, money)
+
+      assert {:error, {Money.InvalidAmountError, "Cannot subtract amount nil"}} =
+               Money.sub(money, bad)
+
+      assert {:error, {Money.InvalidAmountError, "Cannot multiply amount nil"}} =
+               Money.mult(bad, 2)
+    end
+  end
+
   describe "Money.put_fraction/2" do
     test "sets the fraction and keeps the integer part" do
       assert Money.put_fraction(Money.new(:USD, "1.234"), 50) == Money.new(:USD, "1.50")

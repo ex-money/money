@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2`, `split/3`, `div/2` and `put_fraction/2` defects are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `round/2`, `split/3`, `put_fraction/2` and arithmetic defects are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -43,7 +43,7 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2`, `split/3`, `div/2` and `put_fraction/2` defects are fixed for 6.4.1.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `round/2`, `split/3`, `put_fraction/2` and arithmetic defects are fixed for 6.4.1.
 
 ### `Money.round/2`
 
@@ -64,6 +64,8 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 * **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Whether Money should pin its own context is Kip's decision.
 
 * **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`. Fixed for 6.4.1: a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses (±Infinity by ±Infinity) or the caller's context traps return `{:error, …}`. The division still follows the caller's context.
+
+* **Adding, subtracting and multiplying raise** — `add/2`, `sub/2` and `mult/2` raise `FunctionClauseError` for a value that is not a money or an amount that is not a `Decimal`, and `Decimal.Error` for ±Infinity less ±Infinity, ±Infinity by zero and any signal the caller's context traps; their `@spec`s promise `{:ok, …}` or `{:error, …}`. Found 2026-12-15 and fixed for 6.4.1: each returns `{:error, …}`, through the same Decimal boundary as `div/2`. Overflow still gives an Infinity money, which Decimal does not trap by default.
 
 ### `Money.put_fraction/2`
 
@@ -186,6 +188,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Fix the `add/2`, `sub/2` and `mult/2` totality defects** — a value that is not a money, a non-`Decimal` amount and an operation Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part and sign kept, errors for an invalid fraction or amount. 2026-12-15, branch `formal-verification`, for 6.4.1.
 

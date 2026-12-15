@@ -1198,11 +1198,17 @@ defmodule Money do
   * `money_1` and `money_2` are any valid `t:Money.t/0` types returned
     by `Money.new/2`.
 
+  The operation follows the caller's `Decimal.Context`, so its precision
+  and rounding apply to the result.
+
   ### Returns
 
-  * `{:ok, money}` or
+  * `{:ok, money}`, or
 
-  * `{:error, reason}`.
+  * `{:error, {exception, message}}` if the currencies differ, an
+    argument is not a `t:Money.t/0` with a `Decimal` amount, or
+    `Decimal.add/2` cannot add the amounts (such as ±Infinity plus
+    ±Infinity, or a signal the caller's `Decimal.Context` traps).
 
   ### Examples
 
@@ -1218,13 +1224,16 @@ defmodule Money do
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
   def add(
-        %Money{currency: same_currency, amount: amount_a},
-        %Money{currency: same_currency, amount: amount_b} = money_b
+        %Money{currency: same_currency, amount: %Decimal{} = amount_a},
+        %Money{currency: same_currency, amount: %Decimal{} = amount_b} = money_b
       ) do
-    {:ok, %{money_b | amount: Decimal.add(amount_a, amount_b)}}
+    with {:ok, sum} <-
+           decimal_result(fn -> Decimal.add(amount_a, amount_b) end, "Cannot add monies") do
+      {:ok, %{money_b | amount: sum}}
+    end
   end
 
-  def add(%Money{currency: code_a}, %Money{currency: code_b}) do
+  def add(%Money{currency: code_a}, %Money{currency: code_b}) when code_a != code_b do
     {
       :error,
       {
@@ -1233,6 +1242,15 @@ defmodule Money do
           "Received #{inspect(code_a)} and #{inspect(code_b)}."
       }
     }
+  end
+
+  def add(%Money{} = money_a, %Money{} = money_b) do
+    {:error,
+     {Money.InvalidAmountError, "Cannot add amount #{inspect(invalid_amount(money_a, money_b))}"}}
+  end
+
+  def add(money_a, money_b) do
+    {:error, {Money.Invalid, "Cannot add #{inspect(money_a)} and #{inspect(money_b)}"}}
   end
 
   @doc """
@@ -1260,7 +1278,7 @@ defmodule Money do
   """
   @spec add!(money_1 :: Money.t(), money_2 :: Money.t()) :: t() | no_return()
 
-  def add!(%Money{} = money_1, %Money{} = money_2) do
+  def add!(money_1, money_2) do
     case add(money_1, money_2) do
       {:ok, result} -> result
       {:error, {exception, message}} -> raise exception, message
@@ -1270,16 +1288,22 @@ defmodule Money do
   @doc """
   Subtract one `t:Money.t/0` value struct from another.
 
-  ### Options
+  ### Arguments
 
   * `money_1` and `money_2` are any valid `t:Money.t/0` types returned
     by `Money.new/2`.
 
+  The operation follows the caller's `Decimal.Context`, so its precision
+  and rounding apply to the result.
+
   ### Returns
 
-  * `{:ok, money}` or
+  * `{:ok, money}`, or
 
-  * `{:error, reason}`.
+  * `{:error, {exception, message}}` if the currencies differ, an
+    argument is not a `t:Money.t/0` with a `Decimal` amount, or
+    `Decimal.sub/2` cannot subtract the amounts (such as ±Infinity less
+    ±Infinity, or a signal the caller's `Decimal.Context` traps).
 
   ### Examples
 
@@ -1291,17 +1315,30 @@ defmodule Money do
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
   def sub(
-        %Money{currency: same_currency, amount: amount_a},
-        %Money{currency: same_currency, amount: amount_b} = money_b
+        %Money{currency: same_currency, amount: %Decimal{} = amount_a},
+        %Money{currency: same_currency, amount: %Decimal{} = amount_b} = money_b
       ) do
-    {:ok, %{money_b | amount: Decimal.sub(amount_a, amount_b)}}
+    with {:ok, difference} <-
+           decimal_result(fn -> Decimal.sub(amount_a, amount_b) end, "Cannot subtract monies") do
+      {:ok, %{money_b | amount: difference}}
+    end
   end
 
-  def sub(%Money{currency: code_a}, %Money{currency: code_b}) do
+  def sub(%Money{currency: code_a}, %Money{currency: code_b}) when code_a != code_b do
     {:error,
      {ArgumentError,
       "Cannot subtract two monies with different currencies. " <>
         "Received #{inspect(code_a)} and #{inspect(code_b)}."}}
+  end
+
+  def sub(%Money{} = money_a, %Money{} = money_b) do
+    {:error,
+     {Money.InvalidAmountError,
+      "Cannot subtract amount #{inspect(invalid_amount(money_a, money_b))}"}}
+  end
+
+  def sub(money_a, money_b) do
+    {:error, {Money.Invalid, "Cannot subtract #{inspect(money_b)} from #{inspect(money_a)}"}}
   end
 
   @doc """
@@ -1331,7 +1368,7 @@ defmodule Money do
   """
   @spec sub!(money_1 :: Money.t(), money_2 :: Money.t()) :: Money.t() | none()
 
-  def sub!(%Money{} = a, %Money{} = b) do
+  def sub!(a, b) do
     case sub(a, b) do
       {:ok, result} -> result
       {:error, {exception, message}} -> raise exception, message
@@ -1350,11 +1387,17 @@ defmodule Money do
 
   > Note that multipling one `t:Money.t/0` by another is not supported.
 
+  The operation follows the caller's `Decimal.Context`, so its precision
+  and rounding apply to the result.
+
   ### Returns
 
-  * `{:ok, money}` or
+  * `{:ok, money}`, or
 
-  * `{:error, reason}`
+  * `{:error, {exception, message}}` if `number` is not a number,
+    `money` is not a `t:Money.t/0` with a `Decimal` amount, or
+    `Decimal.mult/2` cannot multiply (such as ±Infinity by zero, or a
+    signal the caller's `Decimal.Context` traps).
 
   ### Examples
 
@@ -1368,20 +1411,36 @@ defmodule Money do
   @spec mult(Money.t(), multiplier()) ::
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def mult(%Money{amount: amount} = money, number) when is_integer(number) do
-    {:ok, %{money | amount: Decimal.mult(amount, Decimal.new(number))}}
+  def mult(%Money{amount: %Decimal{}} = money, number) when is_integer(number) do
+    multiply(money, Decimal.new(number), number)
   end
 
-  def mult(%Money{amount: amount} = money, number) when is_float(number) do
-    {:ok, %{money | amount: Decimal.mult(amount, Decimal.from_float(number))}}
+  def mult(%Money{amount: %Decimal{}} = money, number) when is_float(number) do
+    multiply(money, Decimal.from_float(number), number)
   end
 
-  def mult(%Money{amount: amount} = money, %Decimal{} = number) do
-    {:ok, %{money | amount: Decimal.mult(amount, number)}}
+  def mult(%Money{amount: %Decimal{}} = money, %Decimal{} = number) do
+    multiply(money, number, number)
   end
 
-  def mult(%Money{}, other) do
+  def mult(%Money{amount: %Decimal{}}, other) do
     {:error, {ArgumentError, "Cannot multiply money by #{inspect(other)}"}}
+  end
+
+  def mult(%Money{amount: amount}, _number) do
+    {:error, {Money.InvalidAmountError, "Cannot multiply amount #{inspect(amount)}"}}
+  end
+
+  def mult(other, _number) do
+    {:error, {Money.Invalid, "Cannot multiply #{inspect(other)}"}}
+  end
+
+  defp multiply(%Money{amount: amount} = money, multiplier, number) do
+    description = "Cannot multiply money by #{inspect(number)}"
+
+    with {:ok, product} <- decimal_result(fn -> Decimal.mult(amount, multiplier) end, description) do
+      {:ok, %{money | amount: product}}
+    end
   end
 
   @doc """
@@ -1411,7 +1470,7 @@ defmodule Money do
   """
   @spec mult!(Money.t(), multiplier()) :: Money.t() | none()
 
-  def mult!(%Money{} = money, number) do
+  def mult!(money, number) do
     case mult(money, number) do
       {:ok, result} -> result
       {:error, {exception, message}} -> raise exception, message
@@ -1485,15 +1544,32 @@ defmodule Money do
     {:error, {ArgumentError, "Cannot divide money by zero"}}
   end
 
-  # `Decimal.div/2` raises for an invalid operation (±Infinity by
-  # ±Infinity) and for any signal the caller's `Decimal.Context` traps,
-  # and has no form that returns an error instead.
   defp divide(%Money{amount: amount} = money, divisor, number) do
-    {:ok, %{money | amount: Decimal.div(amount, divisor)}}
+    description = "Cannot divide money by #{inspect(number)}"
+
+    with {:ok, quotient} <- decimal_result(fn -> Decimal.div(amount, divisor) end, description) do
+      {:ok, %{money | amount: quotient}}
+    end
+  end
+
+  # `Decimal.add/2`, `sub/2`, `mult/2` and `div/2` raise for an invalid
+  # operation (such as ±Infinity less ±Infinity) and for any signal the
+  # caller's `Decimal.Context` traps, and have no form that returns an
+  # error instead.
+  defp decimal_result(operation, description) do
+    {:ok, operation.()}
   rescue
     error in Decimal.Error ->
-      message = "Cannot divide money by #{inspect(number)}: #{Exception.message(error)}"
-      {:error, {ArgumentError, message}}
+      {:error, {ArgumentError, "#{description}: #{Exception.message(error)}"}}
+  end
+
+  # The first amount of two monies that is not a `Decimal`.
+  defp invalid_amount(%Money{amount: %Decimal{}}, %Money{amount: amount}) do
+    amount
+  end
+
+  defp invalid_amount(%Money{amount: amount}, _money) do
+    amount
   end
 
   @doc """
