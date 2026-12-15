@@ -2777,108 +2777,27 @@ defmodule Money do
   end
 
   # The increment is counted in units of the last digit, so `5` with two
-  # digits is `0.05` and `5` with no digits is `5`. The amount is rounded
-  # once, straight to a multiple of the increment: rounding it to the
-  # digits first can move it onto a tie, so `:DKK` 1.749 became 1.75 and
-  # then 2.00, where 1.50 is nearer. Only integers are used, so the result
-  # is exact and the caller's Decimal context (its precision, exponent
-  # range and traps) cannot change it or make it raise.
-  defp round_amount(%Decimal{coef: :NaN} = amount, _digits, _increment, _rounding_mode) do
-    {:ok, amount}
-  end
-
-  defp round_amount(%Decimal{coef: :inf}, _digits, _increment, _rounding_mode) do
-    {:error, {Money.InvalidAmountError, "Cannot round an infinite amount"}}
-  end
-
-  defp round_amount(%Decimal{exp: exp}, _digits, _increment, _rounding_mode)
-       when is_integer(exp) and exp > @maximum_exponent do
-    {:error,
-     {Money.InvalidAmountError,
-      "Cannot round an amount with exponent #{exp}. The largest exponent is #{@maximum_exponent}"}}
-  end
-
-  defp round_amount(%Decimal{sign: sign, coef: coef, exp: exp}, digits, increment, rounding_mode)
-       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) do
-    {numerator, denominator} = scaled_fraction(coef, exp + digits, increment)
-    quotient = Kernel.div(numerator, denominator)
-    twice_remainder = 2 * rem(numerator, denominator)
-    away = increments_away(rounding_mode, sign, quotient, twice_remainder, denominator)
-
-    {:ok, Decimal.new(sign, (quotient + away) * increment, -digits)}
-  end
-
-  defp round_amount(other, _digits, _increment, _rounding_mode) do
-    {:error, {Money.InvalidAmountError, "Cannot round amount #{inspect(other)}"}}
-  end
-
-  # The amount divided by the increment, as `{numerator, denominator}`.
-  defp scaled_fraction(coef, shift, increment) when shift >= 0 do
-    {coef * Integer.pow(10, shift), increment}
-  end
-
-  # An amount with more than two zeros after the point before its first
-  # digit is less than a thousandth of an increment, so only whether it
-  # is zero matters: a hundredth of an increment stands in for it, and
-  # `10` is never raised to a huge power.
-  defp scaled_fraction(coef, shift, increment) do
-    places = -shift
-
-    if places > byte_size(Integer.to_string(coef)) + 2 do
-      {Kernel.min(coef, 1), 100 * increment}
-    else
-      {coef, increment * Integer.pow(10, places)}
+  # digits is `0.05` and `5` with no digits is `5`. `Money.Rounding`
+  # rounds once, straight to a multiple of the increment, with integers
+  # alone, so the caller's Decimal context cannot change the result.
+  defp round_amount(amount, digits, increment, rounding_mode) do
+    case Money.Rounding.round_decimal(amount, digits, increment, rounding_mode) do
+      {:ok, rounded} -> {:ok, rounded}
+      {:error, reason} -> {:error, rounding_error(reason, amount)}
     end
   end
 
-  # Whether the mode moves the quotient one increment away from zero,
-  # given twice the remainder and the denominator.
-  defp increments_away(_mode, _sign, _quotient, 0, _denominator) do
-    0
+  defp rounding_error(:infinite_amount, _amount) do
+    {Money.InvalidAmountError, "Cannot round an infinite amount"}
   end
 
-  defp increments_away(:down, _sign, _quotient, _twice, _denominator) do
-    0
+  defp rounding_error(:exponent_out_of_range, %Decimal{exp: exp}) do
+    {Money.InvalidAmountError,
+     "Cannot round an amount with exponent #{exp}. The largest exponent is #{@maximum_exponent}"}
   end
 
-  defp increments_away(:up, _sign, _quotient, _twice, _denominator) do
-    1
-  end
-
-  defp increments_away(:ceiling, sign, _quotient, _twice, _denominator) do
-    if sign == 1 do
-      1
-    else
-      0
-    end
-  end
-
-  defp increments_away(:floor, sign, _quotient, _twice, _denominator) do
-    if sign == -1 do
-      1
-    else
-      0
-    end
-  end
-
-  defp increments_away(mode, _sign, quotient, twice, denominator) do
-    cond do
-      twice > denominator -> 1
-      twice < denominator -> 0
-      true -> tie_away(mode, quotient)
-    end
-  end
-
-  defp tie_away(:half_up, _quotient) do
-    1
-  end
-
-  defp tie_away(:half_down, _quotient) do
-    0
-  end
-
-  defp tie_away(:half_even, quotient) do
-    rem(quotient, 2)
+  defp rounding_error(:invalid_arguments, amount) do
+    {Money.InvalidAmountError, "Cannot round amount #{inspect(amount)}"}
   end
 
   # A currency defined with `Money.Currency.new/2` and no

@@ -183,9 +183,9 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
 
-* [ ] **Extract the pure rounding core** — public `@doc false` functions over a `%Localize.Currency{}` struct, errors returned as data, `Money.round/2` a wrapper; with the invariant predicate and its data test over all CLDR currencies.
+* [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
 
-* [ ] **Prove R1 to R6** — totality, digits, the chosen neighbour, idempotence, monotonicity and tokens, for every currency meeting the invariant.
+* [ ] **Prove R1 to R6** — totality, digits, the chosen neighbour, idempotence, monotonicity and tokens, first over `Money.Rounding.round_decimal/4`. The proofs need lemmas that `Integer.pow/2` (through `Kernel.integer_pow/3`, as Localize's `power_lemmas`) is ten to the power, that `below_power_of_ten?/2` is `coef < 10^power`, and that `round_decimal/4` reduces to `(div(N, D) + away) * increment` at exponent `-digits`.
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
@@ -194,6 +194,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Extract the pure rounding core** — `Money.Rounding.round_decimal/4` rounds a decimal to digits, an increment and a mode with integers, returning `{:error, atom}`; `Money.round/2` resolves the currency and options and builds the messages. 2026-12-15, branch `formal-verification`.
 
 * [x] **Decide Money's Decimal context** — `Money.Arithmetic` makes `add/2`, `sub/2` and `mult/2` exact and `div/2` 34 digits with banker's rounding, independent of the caller's context; exponents outside -6176 to 6144 are errors. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
