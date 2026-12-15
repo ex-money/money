@@ -20,6 +20,7 @@ defmodule Money.Mixfile do
       test_coverage: [tool: ExCoveralls],
       aliases: aliases(),
       elixirc_paths: elixirc_paths(Mix.env()),
+      test_paths: test_paths(Mix.env()),
       dialyzer: [
         plt_add_apps: ~w(inets mix phoenix_html)a,
         flags: [
@@ -131,7 +132,19 @@ defmodule Money.Mixfile do
       {:benchee, "~> 1.0", optional: true, only: :dev},
       {:exprof, "~> 0.2", only: :dev, runtime: false},
       {:ex_doc, "~> 0.31", only: [:dev, :release]}
-    ] ++ maybe_json_polyfill()
+    ] ++ maybe_json_polyfill() ++ maybe_lynx()
+  end
+
+  # Lynx proves the laws in `laws/` with Lean (see
+  # plans/formal-verification.md). Declared only in the `:laws`
+  # environment, so `mix test` and the Elixir 1.17 rows never fetch it:
+  # Lynx needs Elixir 1.18 or later, and Elan with `lake` on the path.
+  defp maybe_lynx do
+    if Mix.env() == :laws do
+      [{:lynx, "~> 0.3", only: :laws}]
+    else
+      []
+    end
   end
 
   defp maybe_json_polyfill do
@@ -145,4 +158,9 @@ defmodule Money.Mixfile do
   defp elixirc_paths(:test), do: ["lib", "test", "test/support"]
   defp elixirc_paths(:dev), do: ["lib", "mix"]
   defp elixirc_paths(_), do: ["lib"]
+
+  # The Lynx laws live in `laws/`, outside `test/`, so `mix test` never
+  # loads them. Run them with `MIX_ENV=laws mix test`.
+  defp test_paths(:laws), do: ["laws"]
+  defp test_paths(_), do: ["test"]
 end

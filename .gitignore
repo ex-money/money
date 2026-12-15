@@ -33,3 +33,6 @@ mise.toml
 
 # Claude Code session context, kept out of the repository
 CLAUDE.local.md
+
+# Lean sources Lynx writes with LYNX_DEBUG=lean or olean
+/tmp/

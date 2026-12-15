@@ -1,0 +1,198 @@
+# Formal verification with Lynx
+
+**Status:** planning, 2026-12-15
+
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying" and are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+
+## What Lynx is
+
+Lynx proves properties of Erlang and Elixir programs in Lean 4. Version 0.3.1 is on hex (published 2026-12-13). The repository is [josevalim/lynx](https://github.com/josevalim/lynx), read here at commit `3b0c4f24` on `main` (after the `v0.3.1` tag at `668f2343`, with an unreleased 0.4.0-dev CHANGELOG section about ETS and server laws). The files read were `README.md`, the `Lynx` moduledoc in `lib/lynx.ex`, `CHANGELOG.md`, `Lean/modules.json`, `Lean/Lynx/Modules/Erlang/lists.lean` and `examples/deps/decimal.exs`. The setup and conventions follow Localize's `plans/formal-verification.md` on its `formal-verification` branch, which has proven rounding, digit and plural laws.
+
+* **What it checks** — the compiled code itself. Lynx translates the BEAM of every function a law can reach, including Decimal, Localize and Elixir's standard library, into Lean definitions, and Lean's kernel checks the proofs. It is not a property tester.
+
+* **How a property is written** — a `law` inside a `laws` block of a module that `use`s `Lynx.Case`. `requires:` is an Elixir expression for the input domain, `ensures:` an Elixir expression that must be `true`, and `proof:` a `~LEAN` sigil. People write and review the laws; proofs can be left to a coding agent, because Lynx refuses `sorry` and every axiom beyond Lean's standard three.
+
+* **Totality comes free** — a law is only provable when the computation returns, so every `ensures:` law also proves that the function returns, without raising, for every input `requires:` admits. For a library that must never raise on its inputs, that is the most valuable part.
+
+* **Embedding levels** — a function is `pure`, `apply`, `sequential` (process dictionary, references, `self()`) or `concurrent` (processes, ETS, `:persistent_term`). Sequential and concurrent laws run from a fresh runtime: an empty process dictionary and an empty `:persistent_term`.
+
+* **Tools for existing code** — `cutoff &M.f/a` replaces a function the inputs must never reach (the proof must show they do not), `cutoff_impls` does the same for protocol implementations, and `termination_suffix` explains termination to Lean.
+
+## When a proof beats a test
+
+Money already has doctests and `stream_data` properties (`test/split_test.exs` and the three spread tests). They sample: the split property draws positive USD floats with up to seven fraction digits and 2 to 10 parts, so it never meets a cash increment, a currency with no fraction digits, a negative amount, or a 30-digit amount.
+
+The currency table is finite and small: 306 codes in CLDR 49, of which five have a cash rounding increment (CAD 5, CHF 5, DKK 50, HUF 5 with no cash digits, MRU 20) and none has a non-cash increment. Rounding options are finite too: three named digit choices or an integer, and seven rounding modes. Amounts are not: every `Decimal`, of any size and exponent, positive or negative. So the pattern Localize uses fits Money exactly. The algorithm takes the currency as an argument; a law proves it for every currency that meets an invariant written as an ordinary Elixir predicate (digits are non-negative integers, increments are non-negative integers or `nil`); an ordinary ExUnit test runs the same predicate over all 306 CLDR currencies and over a custom currency, so the theorem and the shipped data meet in one predicate.
+
+## The candidates
+
+| Candidate | What rests on it | Property | Defect history |
+|---|---|---|---|
+| `Money.round/2` | Every cash total, `split/3`, `spread/3`, `to_integer_exp/2` | Exact: nearest multiple, digits kept, total | High: HUF crash and DKK digits in 6.4.0, double rounding found now |
+| `Money.split/3` and `spread/3` | Bills, instalments, allocations | Exact: nothing lost, bounded remainder | Medium: three defects found now |
+| `to_integer_exp/2` and `from_integer/3` | Payment gateways' minor units | Exact: reconstruction and round trip | Low |
+| `add`, `sub`, `mult`, `div` | Everything | Exact within Decimal's precision | Context dependence found now |
+| `Money.put_fraction/2` | Price endings | Exact, once rewritten | Four defects found now |
+| `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Thin wrappers of Decimal | None; the spike law |
+| `sum/2` | Totals | A fold of `add/2` | Reaches exchange rates and `Enum` |
+| `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
+
+`Money.round/2` ranks first because three other core functions call it and because rounding is where money is visibly gained or lost. `split/3` ranks second: its whole contract is conservation, which is what a law states and a sample cannot. The integer conversions are the boundary to card processors, and their laws are short once rounding is pure, so they come third. Arithmetic is mostly Decimal's correctness, and Money's own part, the currency check, is a few lines. `put_fraction/2` needs a rewrite before a law is worth writing. `Money.Financial` works in floats, which a law can only treat as opaque.
+
+Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions and the currency store are out of scope: they read locale data, call services, or run processes.
+
+## Defects found while surveying
+
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. None is fixed here.
+
+### `Money.round/2`
+
+* **Cash rounding rounds twice** — the amount is first rounded to the cash digits and then to the increment, so the increment step sees a value that may already sit on its tie. For an even increment (DKK 0.50, MRU 0.20, or a custom currency with `cash_round_nearest: 10`) the result is not the nearest multiple: DKK 1.749 gives 2.00 where 1.50 is nearer, DKK 1.251 gives 1.00 with the default `:half_even` where 1.50 is nearer, MRU 0.299 gives 0.40 where 0.20 is nearer, and MRU 0.101 gives 0.00. Odd increments (CAD, CHF, HUF) are not affected, because a value at their digits can never be a tie. The moduledoc describes the two steps, so this needs Kip's decision on what cash rounding promises before it is fixed.
+
+* **It raises on inputs it accepts** — an unknown `:rounding_mode` raises `FunctionClauseError` from `Decimal.increment?/5`, a `:currency_digits` integer outside Decimal's exponent range (7000) raises `Decimal.Error`, ±Infinity raises `Decimal.Error`, and an amount wider than 34 digits raises `Decimal.Error` ("result has more digits than the precision"). The `@spec` promises a money or `{:error, …}`.
+
+### `Money.split/3`
+
+* **Zero parts raises** — `split(money, 0)` raises `Decimal.Error` (`division_by_zero`), though the `@spec` admits `non_neg_integer`. Negative parts are accepted and give a negative share.
+
+* **The remainder's sign is not defined for a negative money** — `split(USD -100, 3)` gives a remainder of -0.01 and `split(USD -200, 3)` gives +0.01. The retry with `:down` runs only when the remainder is negative, which for a negative money changes nothing.
+
+* **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`.
+
+### Arithmetic
+
+* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2`, `div/2` and `round/2` read `Decimal.Context` from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raises. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Whether Money should pin its own context is Kip's decision.
+
+* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`.
+
+### `Money.put_fraction/2`
+
+* **The integer part is rounded, not kept** — USD 2.51 with 99 gives 3.99, and USD -2.49 with 99 gives -1.01.
+
+* **It assumes two fraction digits** — the arithmetic is `(100 - upto) * 10^-digits`, so JPY refuses every fraction, KWD (three digits) with 50 gives 2.95 rather than 2.050, and KWD refuses 999.
+
+* **100 is accepted for a two-digit currency** — USD 2.49 with 100 gives 3.0.
+
+* **It goes through floats** — `Decimal.from_float/1` of `:math.pow/2`, which a law cannot follow.
+
+### Dependencies
+
+* **Decimal 3.2.0 in `mix.lock` has an advisory** — `mix deps.get` reports EEF-CVE-2026-137152 (CPU exhaustion in `Decimal.parse/1` on a long run of fraction zeros). Decimal 3.2.1 was published 2026-12-11; the lock moved to it on this branch.
+
+## Pick 1: `Money.round/2`
+
+### Code
+
+`Money.round/2`, `round_to_decimal_digits/2`, `round_to_nearest/2`, `do_round_to_nearest/4`, `increment_from_options/2` and `digits_from_options/2` in `lib/money.ex`, over `Decimal.round/3`, `Decimal.div/2` and `Decimal.mult/2`.
+
+### Properties
+
+Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under options `o`, `d` for the digits `o` selects, and `u` for the unit: the increment times 10^-d, or 10^-d when the increment is 0 or `nil`.
+
+* **R1, totality** — for every finite `Decimal` amount, every currency meeting the invariant, every `:currency_digits` (`:iso`, `:cash`, `:accounting`, or an integer from 0 to a stated bound) and every Decimal rounding mode, `R` returns a money and never raises. An invalid option returns `{:error, …}`. This is the law that would have caught the HUF crash fixed in 6.4.0, and today it fails on the inputs listed above.
+
+* **R2, digits kept** — the result's exponent is exactly `-d` (DKK cash 123.50 is "123.50", the 6.4.0 decision), and its currency is the input's.
+
+* **R3, the chosen neighbour** — the result is a multiple of `u`, and it is the lower or the upper neighbouring multiple of the amount itself as the mode chooses, with ties decided on the amount. This fails today for even increments (above).
+
+* **R4, idempotence** — `R(R(m, c, o), c, o) = R(m, c, o)`.
+
+* **R5, monotonicity** — for the nearest modes and the directed modes, `a ≤ b` implies `R(a) ≤ R(b)`. A price list that is ordered stays ordered.
+
+* **R6, digital tokens** — a token's amount is returned unchanged.
+
+### Cost and code changes
+
+* **A pure core that takes the currency** — `Money.round/2` reads the currency with `Money.Currency.currency_for_code/1`, which a law cannot reach (see "Limits"). Move the rounding into public `@doc false` functions that take the `%Localize.Currency{}` struct, for example `Money.Rounding.round(amount, currency, options)`, and keep `Money.round/2` as the lookup followed by that call. The core returns its errors as data (`{:error, {:invalid_digits, value}}`) and the wrapper builds the message, because a message built with `inspect/1` must be cut off and an error branch that reaches it cannot be proven.
+
+* **Round once to the increment** — computing the nearest multiple of `u` from the coefficient and exponent with integer arithmetic fixes the double rounding, keeps Decimal's context out of the core, and gives a proof that is integer division and `omega`. Localize did exactly this: `Localize.Utils.Decimal.round_to_increment/3` is proven there (`increment_chooses_multiple/6`, committed `37fb0147` on Localize's `formal-verification` branch), but it is not in any released Localize. Money can either call it once released, which needs a Localize floor above today's `~> 1.5`, or carry its own integer implementation and its own proof. That is Kip's decision.
+
+* **Invariant predicate and data test** — `Money.Rounding.currency_shaped?/1` (digits, cash digits and ISO digits are non-negative integers or `nil` where CLDR allows it, increments are non-negative integers or `nil`), with an ExUnit test that runs it over `Localize.Currency.known_currency_codes/0` and over currencies built with `Money.Currency.new/2`.
+
+## Pick 2: `Money.split/3`
+
+### Code
+
+`Money.split/3` and `split_with_rounding/3` in `lib/money.ex`, which call `div!/2`, `round/2`, `mult!/2`, `sub!/2` and `compare/2`.
+
+### Properties
+
+Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
+
+* **S1, conservation** — `n × s + r = m` exactly, for every finite amount whose `n`-fold products fit Decimal's precision and every `n ≥ 1`. Nothing is created or lost.
+
+* **S2, the share is rounded** — `s` is a multiple of `u` with exponent `-d`, as `R` gives.
+
+* **S3, the remainder is bounded** — for `m ≥ 0`, `0 ≤ r < n × u`. Note that the bound is `n` units, not one: USD 200 in 3 parts leaves 0.02. For `m < 0` the mirrored bound `-n × u < r ≤ 0` is what conservation suggests, and it fails today.
+
+* **S4, totality** — for `n ≥ 1` and every currency meeting the invariant, `split/3` returns a pair; `n = 0` and an unknown currency return `{:error, …}` rather than raise. Both fail today.
+
+* **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. A stretch goal: numeric portions go through float division in `prop_remaining/2`, so the law would cover money and integer portions only.
+
+### Cost and code changes
+
+* **The same core** — `Money.Rounding.split(amount, currency, parts, options)` over the pure rounding of pick 1, with `Money.split/3` as the wrapper. S1 to S3 then follow from R2 and R3 and integer arithmetic on the coefficients.
+
+* **Kip decides the negative case** — whether a negative money's remainder takes its sign (rounding towards zero, `:down`, for the share), and whether `split/3` returns `{:error, …}` for `n = 0` or keeps raising. The `@spec` changes either way.
+
+## Later candidates
+
+* **`to_integer_exp/2` and `from_integer/3`** — E1: `integer × 10^exponent + remainder = money` exactly. E2: `to_integer_exp(from_integer(i, c, o), o) = {code, i, -d, zero}` when `i × 10^-d` is a multiple of `u`. Both need pick 1's core. `integer_amount/2` calls `Localize.Utils.Math.power_of_10/1`, whose 327 clauses in Localize 1.12.1 Lean could not elaborate (Localize replaced them with a tuple on its branch), so the law needs that Localize release or `Integer.pow/2`.
+
+* **Arithmetic** — A1: `add/2` and `sub/2` are exact when the result fits Decimal's precision, and A2: two currencies always give `{:error, …}`. Worth stating only after the context decision, since a law runs in a fresh process with the default context and says nothing about a caller's.
+
+* **`put_fraction/2`** — rewrite it in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), then P1: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
+
+## Limits that bite Money
+
+* **Currency data is out of reach** — `Money.Currency.currency_for_code/1` calls `Localize.Currency.currency_for_code/2`, which reads the locale from the process dictionary, validates it, and reads locale data that Localize loads from ETF files into `:persistent_term` (and may download at runtime); custom currencies come from `Money.Currency.Store`, a GenServer over `:persistent_term`. Lynx cannot read files, and its `:persistent_term` starts empty, so a law that calls `Money.round/2` as written can never return. This is why both picks pass the currency struct in. Cutting `currency_for_code/1` off does not help: every path through `round/2` reaches it.
+
+* **Elixir floor** — Lynx needs Elixir 1.18 or later and ex_money's floor is `~> 1.17`. Lynx is therefore declared only in the `:laws` environment, so `mix test` and the 1.17 matrix rows never fetch it, and the laws run on the lint toolchain alone.
+
+* **Decimal's context is process state** — Decimal reads its context with `Process.get/2` and records flags with `Process.put/2`, so any law reaching `Decimal.add/2`, `mult/2`, `div/2` or `round/3` is `sequential` and holds for the default context (precision 34, `:half_up`, exponents from -6143 to 6144) only. An integer core avoids this for rounding; arithmetic laws must state the precision bound in `requires:`.
+
+* **Decimal's own size** — Decimal 3.2's bounded addition and quantize checks (the CVE-2026-32686 work) are on the paths a law reaches. Lynx's Decimal example cuts off `pow10/1`, `strip_trailing_zeros/2` and `integer_decimal_digit_count/1` and proves only `new`, `compare` and `to_integer`. Laws that reach `Decimal.round/3` will be expensive; another reason to round with integers.
+
+* **Exported functions only, no module cycles** — a law reaches only public functions, so the core is public with `@doc false`. `Money.Currency` does not call `Money`, so the core has no cycle, as long as it calls neither `Money.Currency` nor Localize's locale functions.
+
+* **Built-ins** — `:lists.keyfind/3` is modelled, so `Keyword.get/3` translates. Floats are opaque (`:math.pow/2` is modelled, but `Decimal.from_float/1` formats through `:io_lib_format`), so `put_fraction/2` as written, `mult/2` and `div/2` by a float, and `Money.Financial` stay out. `inspect/1` in error messages must be cut off.
+
+* **Proofs follow the compiled code** — an Elixir, OTP, Decimal or Localize upgrade can break a proof whose law still holds. A lock update that moves Decimal means re-running the laws, and occasionally re-proving.
+
+## Infrastructure
+
+The spike set this up on this branch, following Localize:
+
+* **The `:laws` environment** — `{:lynx, "~> 0.3", only: :laws}` declared by `maybe_lynx/0` only when `Mix.env()` is `:laws`, `test_paths(:laws)` naming `laws/`, `config/laws.exs` (no exchange rate service), `laws/test_helper.exs`, a root `lean-toolchain` (`leanprover/lean4:v4.36.0`), Lynx's macros in `.formatter.exs`, and `/tmp/` in `.gitignore` for the Lean files `LYNX_DEBUG` writes. `mix.lock` gains the `lynx` entry.
+
+* **The first law** — `integer_compare/3` in `laws/money_laws_test.exs`: for every atom currency and every pair of integers, `Money.compare/2` of the two monies is the integers' order. It builds the monies as structs, cuts off Decimal's coercion and error paths and `inspect/1`, and proves a reduction lemma from `Money.compare/2` to `Decimal.compare/2` before Lynx's own Decimal case analysis. `MIX_ENV=laws mix test` proves it in about 15 seconds uncached.
+
+* **Not done yet** — a `laws` CI job on the lint row with `leanprover/lean-action`, as Localize's `ci.yml` has.
+
+## Tasks
+
+* [ ] **Decide the cash rounding contract** — whether `Money.round/2` with `:cash` gives the nearest multiple of the increment to the amount as given (fixing DKK and MRU), or keeps the documented two steps. Decides whether R3 is a law or a defect report.
+
+* [ ] **Decide Money's Decimal context** — whether Money's arithmetic and rounding pin their own `Decimal.Context` or follow the caller's, as they do today.
+
+* [ ] **Decide the split contract** — the sign of a negative money's remainder, and an error or a raise for zero parts and an unknown currency.
+
+* [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
+
+* [ ] **Add the `laws` CI job** — on the lint toolchain, installing Elan from `lean-toolchain` and caching `deps` and `_build` with a key that names the Lean toolchain as well as Elixir and OTP.
+
+* [ ] **Extract the pure rounding core** — public `@doc false` functions over a `%Localize.Currency{}` struct, errors returned as data, `Money.round/2` a wrapper; with the invariant predicate and its data test over all CLDR currencies.
+
+* [ ] **Prove R1 to R6** — totality, digits, the chosen neighbour, idempotence, monotonicity and tokens, for every currency meeting the invariant.
+
+* [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
+
+* [ ] **Fix the totality defects** — `round/2`, `split/3` and `div/2` return `{:error, …}` rather than raise on the inputs listed under "Defects found while surveying".
+
+* [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
+
+### Done
+
+* [x] **Update Decimal to 3.2.1** — clears EEF-CVE-2026-137152 from the lock; the full suite and the `compare` law pass against it. 2026-12-15, branch `formal-verification`.
+
+* [x] **Set up the laws environment and prove the first law** — Lynx `only: :laws`, `laws/`, `lean-toolchain`, `config/laws.exs`, formatter macros, and `integer_compare/3` for `Money.compare/2` proven. 2026-12-15, branch `formal-verification`.
