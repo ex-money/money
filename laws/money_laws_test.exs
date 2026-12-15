@@ -89,4 +89,30 @@ defmodule MoneyLawsTest do
           first | omega | simp [lt, gt, show b = a ↔ ¬ a < b ∧ ¬ b < a by omega]
       """
   end
+
+  # R6 of plans/formal-verification.md: `Money.round/2` returns a digital
+  # token unchanged, whatever its amount and options, since tokens carry
+  # no rounding data. The other clauses of `round/2` read currency data
+  # from Localize and format errors with `inspect/1` and `to_string/1`,
+  # none of which a law can reach, so they are cut off; the token clause
+  # comes first and calls none of them.
+  laws "round" do
+    cutoff &Kernel.inspect/1
+    cutoff &Keyword.keyword?/1
+    cutoff &Money.Currency.currency_for_code/1
+    cutoff &String.Chars.to_string/1
+    termination_suffix &Kernel.integer_pow/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Money.Rounding.below_power_of_ten?/2, ~LEAN"partial_fixpoint"
+
+    law round_returns_tokens(token, amount, options),
+      requires: is_binary(token) and byte_size(token) == 9,
+      ensures:
+        Money.round(%Money{currency: token, amount: amount}, options) ===
+          %Money{currency: token, amount: amount},
+      proof: ~LEAN"""
+      simp only [«round_returns_tokens:requires/3»] at requires
+      simp [«round_returns_tokens:ensures/3», Elixir.Money.«round/2», Lynx.Term.getMapKeys,
+        requires]
+      """
+  end
 end

@@ -185,8 +185,6 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
 
-* [ ] **Prove R6** — a digital token's amount is returned unchanged. This is the first clause of `Money.round/2` (a nine-byte binary currency), which never reaches `Money.Rounding.round_decimal/4`, so the law is over `Money.round/2` itself, or over that clause extracted, if Lynx cannot translate the rest of `round/2`.
-
 * [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
@@ -196,6 +194,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove R6 over `Money.round/2`** — `round_returns_tokens/3` in `laws/money_laws_test.exs`: a money whose currency is a nine-byte binary (a digital token) comes back unchanged, whatever its amount and options. 2026-12-15, branch `formal-verification`.
 
 * [x] **Prove R4 and R5 over `round_decimal/4`** — `round_decimal_idempotent/6`: a rounded amount rounds to itself. `round_decimal_monotone/9`: for two amounts at any exponents, compared at the lower one, the first rounds to at most the second, in every mode; `rounded_rescaled` shows rounding depends only on the amount's value (1.5 and 1.50 round alike). 2026-12-15, branch `formal-verification`.
 
