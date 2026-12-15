@@ -2,7 +2,7 @@
 
 **Status:** planning, 2026-12-15
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding is fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding and the `split/3` defects are fixed for 6.4.1, and the rest are reported, not fixed. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -43,7 +43,7 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. Only the double rounding is fixed so far.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding and the `split/3` defects are fixed for 6.4.1.
 
 ### `Money.round/2`
 
@@ -53,11 +53,11 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 ### `Money.split/3`
 
-* **Zero parts raises** — `split(money, 0)` raises `Decimal.Error` (`division_by_zero`), though the `@spec` admits `non_neg_integer`. Negative parts are accepted and give a negative share.
+* **Zero parts raises** — `split(money, 0)` raises `Decimal.Error` (`division_by_zero`), though the `@spec` admits `non_neg_integer`. Negative parts are accepted and give a negative share. Fixed for 6.4.1: parts that are not a positive integer return `{:error, {ArgumentError, …}}`.
 
-* **The remainder's sign is not defined for a negative money** — `split(USD -100, 3)` gives a remainder of -0.01 and `split(USD -200, 3)` gives +0.01. The retry with `:down` runs only when the remainder is negative, which for a negative money changes nothing.
+* **The remainder's sign is not defined for a negative money** — `split(USD -100, 3)` gives a remainder of -0.01 and `split(USD -200, 3)` gives +0.01. The retry with `:down` runs only when the remainder is negative, which for a negative money changes nothing. Fixed for 6.4.1 (Kip, 2026-12-15): the retry runs when the remainder's sign is the opposite of the money's, so the remainder always takes the money's sign.
 
-* **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`.
+* **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`. Fixed for 6.4.1: the error from `round/2` is returned, and the `@spec` names it.
 
 ### Arithmetic
 
@@ -123,9 +123,9 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **S2, the share is rounded** — `s` is a multiple of `u` with exponent `-d`, as `R` gives.
 
-* **S3, the remainder is bounded** — for `m ≥ 0`, `0 ≤ r < n × u`. Note that the bound is `n` units, not one: USD 200 in 3 parts leaves 0.02. For `m < 0` the mirrored bound `-n × u < r ≤ 0` is what conservation suggests, and it fails today.
+* **S3, the remainder is bounded** — for `m ≥ 0`, `0 ≤ r < n × u`. Note that the bound is `n` units, not one: USD 200 in 3 parts leaves 0.02. For `m < 0` the mirrored bound `-n × u < r ≤ 0` is what conservation suggests, and it holds since 6.4.1.
 
-* **S4, totality** — for `n ≥ 1` and every currency meeting the invariant, `split/3` returns a pair; `n = 0` and an unknown currency return `{:error, …}` rather than raise. Both fail today.
+* **S4, totality** — for `n ≥ 1` and every currency meeting the invariant, `split/3` returns a pair; `n = 0` and an unknown currency return `{:error, …}` rather than raise. Both hold since 6.4.1, up to the Decimal limits under R1.
 
 * **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. A stretch goal: numeric portions go through float division in `prop_remaining/2`, so the law would cover money and integer portions only.
 
@@ -133,7 +133,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **The same core** — `Money.Rounding.split(amount, currency, parts, options)` over the pure rounding of pick 1, with `Money.split/3` as the wrapper. S1 to S3 then follow from R2 and R3 and integer arithmetic on the coefficients.
 
-* **Kip decides the negative case** — whether a negative money's remainder takes its sign (rounding towards zero, `:down`, for the share), and whether `split/3` returns `{:error, …}` for `n = 0` or keeps raising. The `@spec` changes either way.
+* **The negative case is decided** — a negative money's remainder takes its sign (the share is rounded towards zero, `:down`, when the mode leaves one of the other sign), and `split/3` returns `{:error, …}` for parts that are not a positive integer (Kip, 2026-12-15). An exhaustive test in `test/split_test.exs` checks S1 to S3 over amounts of both signs, 1 to 12 parts, every rounding mode and six currencies.
 
 ## Later candidates
 
@@ -173,8 +173,6 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide Money's Decimal context** — whether Money's arithmetic and rounding pin their own `Decimal.Context` or follow the caller's, as they do today.
 
-* [ ] **Decide the split contract** — the sign of a negative money's remainder, and an error or a raise for zero parts and an unknown currency.
-
 * [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
 
 * [ ] **Extract the pure rounding core** — public `@doc false` functions over a `%Localize.Currency{}` struct, errors returned as data, `Money.round/2` a wrapper; with the invariant predicate and its data test over all CLDR currencies.
@@ -183,11 +181,13 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
 
-* [ ] **Fix the totality defects** — `round/2`, `split/3` and `div/2` return `{:error, …}` rather than raise on the inputs listed under "Defects found while surveying".
+* [ ] **Fix the totality defects** — `round/2` and `div/2` return `{:error, …}` rather than raise on the inputs listed under "Defects found while surveying".
 
 * [ ] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part kept, then P1.
 
 ### Done
+
+* [x] **Fix the `split/3` defects** — the remainder takes the money's sign, and parts that are not a positive integer, an unknown currency or an invalid option return `{:error, …}`; checked exhaustively in `test/split_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the cash rounding double rounding** — Kip chose the nearest multiple to the amount as given, so R3 is a law; `Money.round/2` rounds once with integer arithmetic, checked exhaustively against an exact reference in `test/money_test.exs` and `test/custom_currency_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 

@@ -2246,7 +2246,7 @@ defmodule Money do
 
   * `money` is any `t:Money.t/0`.
 
-  * `parts` is an integer number of parts into which the
+  * `parts` is a positive integer number of parts into which the
     `money` is split.
 
   * `options` is a keyword list of options.
@@ -2260,7 +2260,11 @@ defmodule Money do
 
   * `{split_amount, remainder}` where `split_amount` is the amount
     money allocated by the split and `remainder` is the amount
-    left over that could not be allocated evenly.
+    left over that could not be allocated evenly, or
+
+  * `{:error, {exception, message}}` if `parts` is not a positive
+    integer, the money's currency cannot be resolved or an option
+    is invalid.
 
   ### Notes
 
@@ -2271,11 +2275,15 @@ defmodule Money do
 
   2. Round the result of the division to the precision of the currency
     using `Money.round/2`. If the rounding mode results in a
-    negative remainder, the rounding is done again using rounding mode
-    `:down`.
+    remainder whose sign is the opposite of the money's, the rounding
+    is done again using rounding mode `:down`.
 
   3. Return two numbers: the result of the division and any remainder
     that could not be applied given the precision of the currency.
+
+  So `split_amount` multiplied by `parts`, plus `remainder`, is exactly
+  `money`, and the remainder has the money's sign and is less than one
+  rounding unit of the currency for each part.
 
   ### Examples
 
@@ -2291,30 +2299,53 @@ defmodule Money do
       iex> Money.split(Money.new(:USD, 200), 3)
       {Money.new(:USD, "66.66"), Money.new(:USD, "0.02")}
 
+      iex> Money.split(Money.new(:USD, -200), 3)
+      {Money.new(:USD, "-66.66"), Money.new(:USD, "-0.02")}
+
   """
-  @spec split(money :: Money.t(), parts :: non_neg_integer, options :: Keyword.t()) ::
-          {Money.t(), Money.t()}
+  @spec split(money :: Money.t(), parts :: pos_integer(), options :: Keyword.t()) ::
+          {Money.t(), Money.t()} | {:error, {module(), String.t()}}
 
-  def split(%Money{} = money, parts, options \\ []) when is_integer(parts) do
-    {split, remainder} = split_with_rounding(money, parts, options)
+  def split(money, parts, options \\ [])
 
-    if compare(remainder, zero(money)) == :lt do
-      options = Keyword.put(options, :rounding_mode, :down)
-      split_with_rounding(money, parts, options)
+  def split(%Money{} = money, parts, options) when is_integer(parts) and parts > 0 do
+    case split_with_rounding(money, parts, options) do
+      {:error, _reason} = error -> error
+      {split, remainder} -> keep_remainder_sign(money, parts, options, split, remainder)
+    end
+  end
+
+  def split(%Money{}, parts, _options) do
+    {:error, {ArgumentError, "Cannot split money into #{inspect(parts)} parts"}}
+  end
+
+  # The remainder takes the money's sign. When the rounding mode chose a
+  # share that leaves a remainder of the other sign, the share is rounded
+  # towards zero instead, which always leaves one of the money's sign.
+  defp keep_remainder_sign(money, parts, options, split, remainder) do
+    if opposite_signs?(remainder.amount, money.amount) do
+      split_with_rounding(money, parts, Keyword.put(options, :rounding_mode, :down))
     else
       {split, remainder}
     end
   end
 
+  defp opposite_signs?(remainder, amount) do
+    (Decimal.negative?(remainder) and not Decimal.negative?(amount)) or
+      (Decimal.positive?(remainder) and not Decimal.positive?(amount))
+  end
+
+  # `round/2` returns an error when the money's currency cannot be
+  # resolved or an option is invalid, and the error is returned as it is.
   defp split_with_rounding(money, parts, options) do
-    div =
+    rounded =
       money
       |> Money.div!(parts)
       |> round(options)
 
-    remainder = sub!(money, mult!(div, parts))
-
-    {div, remainder}
+    with %Money{} = div <- rounded do
+      {div, sub!(money, mult!(div, parts))}
+    end
   end
 
   @doc """
