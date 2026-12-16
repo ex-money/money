@@ -114,10 +114,13 @@ defmodule Money.Arithmetic do
 
   """
   @spec mult(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
-  def mult(%Decimal{} = left, %Decimal{} = right) do
+  def mult(
+        %Decimal{sign: left_sign, coef: left_coef, exp: left_exp} = left,
+        %Decimal{sign: right_sign, coef: right_coef, exp: right_exp} = right
+      ) do
     with :ok <- check_operand(left),
          :ok <- check_operand(right) do
-      result(left.sign * right.sign, left.coef * right.coef, left.exp + right.exp)
+      result(left_sign * right_sign, left_coef * right_coef, left_exp + right_exp)
     end
   end
 

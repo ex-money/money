@@ -8,11 +8,13 @@ defmodule Money.RoundingLawsTest do
   # plans/formal-verification.md; for `split_decimal/5`, the core of
   # `Money.split/3`: S1 to S4; for `spread_decimal/5`, the core of
   # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
-  # `Money.to_integer_exp/2`: E1 and E2; and for `put_fraction_decimal/3`,
-  # the core of `Money.put_fraction/2`: P1. The lemmas they use are in
-  # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
-  # `SpreadingLemmas.lean` and `IntegerLemmas.lean`.
+  # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
+  # core of `Money.put_fraction/2`: P1; and for `Money.Arithmetic.add/2`,
+  # `sub/2` and `mult/2`: A1. The lemmas they use are in `rounding_lemmas/`:
+  # `RoundingLemmas.lean`, `SplittingLemmas.lean`, `SpreadingLemmas.lean`,
+  # `IntegerLemmas.lean` and `FractionLemmas.lean`.
 
+  alias Money.Arithmetic
   alias Money.Rounding
 
   # The per-mode case analyses of R3 to R5 take about 35 seconds uncached here,
@@ -416,6 +418,57 @@ defmodule Money.RoundingLawsTest do
 
   def fraction_put?(_result, _sign, _coef, _exp, _digits, _fraction) do
     false
+  end
+
+  # A1: the result of an addition or subtraction (`direction` 1 or -1) is a
+  # finite decimal at the smaller exponent whose value is exact.
+  def combines?(
+        {:ok, %Decimal{sign: sign, coef: coef, exp: exp}},
+        {left_sign, left_coef, left_exp},
+        {right_sign, right_coef, right_exp},
+        direction
+      )
+      when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) do
+    lowest = min(left_exp, right_exp)
+
+    exp == lowest and
+      value_at(sign, coef, exp, lowest) ==
+        value_at(left_sign, left_coef, left_exp, lowest) +
+          direction * value_at(right_sign, right_coef, right_exp, lowest)
+  end
+
+  def combines?(_result, _left, _right, _direction) do
+    false
+  end
+
+  # A1: the result of a multiplication is a finite decimal at the sum of
+  # the exponents whose value is exact.
+  def multiplies?(
+        {:ok, %Decimal{sign: sign, coef: coef, exp: exp}},
+        {left_sign, left_coef, left_exp},
+        {right_sign, right_coef, right_exp}
+      )
+      when sign in [1, -1] and is_integer(coef) and coef >= 0 do
+    exp == left_exp + right_exp and
+      sign * coef == left_sign * left_coef * (right_sign * right_coef)
+  end
+
+  def multiplies?(_result, _left, _right) do
+    false
+  end
+
+  # A1: a finite decimal with an exponent from -6176 to 6144.
+  def operand?({sign, coef, exp}) do
+    sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp >= -6176 and
+      exp <= 6144
+  end
+
+  def operand?(_operand) do
+    false
+  end
+
+  def operand_decimal({sign, coef, exp}) do
+    decimal(sign, coef, exp)
   end
 
   laws "rounding" do
@@ -1105,6 +1158,81 @@ defmodule Money.RoundingLawsTest do
       simp [«put_fraction_decimal_keeps_whole:ensures/5», decimal_eval, put,
         «fraction_put?/6», decimal_keys_all, power, divided, remaindered, quotient, remainder,
         below, amount, above, bounds, Erlang.erlang.«and/2»]
+      """
+
+    # A1: `Money.Arithmetic.add/2` is exact.
+    law arithmetic_add_exact(left, right),
+      requires: operand?(left) and operand?(right),
+      ensures:
+        combines?(Arithmetic.add(operand_decimal(left), operand_decimal(right)), left, right, 1),
+      proof: ~LEAN"""
+      simp only [«arithmetic_add_exact:requires/2», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨left_operand, right_operand⟩ := requires
+      obtain ⟨sa, ca, ea, rfl, signed_a, nonneg_a, low_a, high_a⟩ := operand_of left_operand
+      obtain ⟨sb, cb, eb, rfl, signed_b, nonneg_b, low_b, high_b⟩ := operand_of right_operand
+      obtain ⟨t, sum, signed_t, product⟩ :=
+        add_eval sa ca ea sb cb eb signed_a nonneg_a low_a high_a signed_b nonneg_b low_b high_b
+      have value := value_at_eval t
+        (sa * ca * 10 ^ (ea - min ea eb).toNat + sb * cb * 10 ^ (eb - min ea eb).toNat).natAbs
+        (min ea eb) (min ea eb) (by omega)
+      have value_a := value_at_eval sa ca ea (min ea eb) (by omega)
+      have value_b := value_at_eval sb cb eb (min ea eb) (by omega)
+      have keys := decimal_keys_all t
+        (sa * ca * 10 ^ (ea - min ea eb).toNat + sb * cb * 10 ^ (eb - min ea eb).toNat).natAbs
+        (min ea eb)
+      rcases signed_t with rfl | rfl <;>
+        simp [«arithmetic_add_exact:ensures/2», «operand_decimal/1», decimal_eval, sum,
+          «combines?/4», keys, value, value_a, value_b, product]
+      """
+
+    # A1: `Money.Arithmetic.sub/2` is exact.
+    law arithmetic_sub_exact(left, right),
+      requires: operand?(left) and operand?(right),
+      ensures:
+        combines?(Arithmetic.sub(operand_decimal(left), operand_decimal(right)), left, right, -1),
+      proof: ~LEAN"""
+      simp only [«arithmetic_sub_exact:requires/2», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨left_operand, right_operand⟩ := requires
+      obtain ⟨sa, ca, ea, rfl, signed_a, nonneg_a, low_a, high_a⟩ := operand_of left_operand
+      obtain ⟨sb, cb, eb, rfl, signed_b, nonneg_b, low_b, high_b⟩ := operand_of right_operand
+      obtain ⟨t, difference, signed_t, product⟩ :=
+        sub_eval sa ca ea sb cb eb signed_a nonneg_a low_a high_a signed_b nonneg_b low_b high_b
+      have value := value_at_eval t
+        (sa * ca * 10 ^ (ea - min ea eb).toNat - sb * cb * 10 ^ (eb - min ea eb).toNat).natAbs
+        (min ea eb) (min ea eb) (by omega)
+      have value_a := value_at_eval sa ca ea (min ea eb) (by omega)
+      have value_b := value_at_eval sb cb eb (min ea eb) (by omega)
+      have keys := decimal_keys_all t
+        (sa * ca * 10 ^ (ea - min ea eb).toNat - sb * cb * 10 ^ (eb - min ea eb).toNat).natAbs
+        (min ea eb)
+      rcases signed_t with rfl | rfl <;>
+        simp [«arithmetic_sub_exact:ensures/2», «operand_decimal/1», decimal_eval, difference,
+          «combines?/4», keys, value, value_a, value_b, product]
+      all_goals exact Int.sub_eq_add_neg
+      """
+
+    # A1: `Money.Arithmetic.mult/2` is exact when the product's exponent is in range.
+    law arithmetic_mult_exact(left, right),
+      requires:
+        operand?(left) and operand?(right) and elem(left, 2) + elem(right, 2) >= -6176 and
+          elem(left, 2) + elem(right, 2) <= 6144,
+      ensures:
+        multiplies?(Arithmetic.mult(operand_decimal(left), operand_decimal(right)), left, right),
+      proof: ~LEAN"""
+      simp only [«arithmetic_mult_exact:requires/2», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨left_operand, right_operand⟩, low⟩, high⟩ := requires
+      obtain ⟨sa, ca, ea, rfl, signed_a, nonneg_a, low_a, high_a⟩ := operand_of left_operand
+      obtain ⟨sb, cb, eb, rfl, signed_b, nonneg_b, low_b, high_b⟩ := operand_of right_operand
+      simp at low high
+      have product := mult_eval sa ca ea sb cb eb signed_a nonneg_a low_a high_a signed_b nonneg_b
+        low_b high_b (by omega) (by omega)
+      have nonneg := Int.mul_nonneg nonneg_a nonneg_b
+      rcases signed_a with rfl | rfl <;> rcases signed_b with rfl | rfl <;>
+        simp [«arithmetic_mult_exact:ensures/2», «operand_decimal/1», decimal_eval, product,
+          «multiplies?/3», decimal_keys_all, nonneg, Int.mul_neg, Int.neg_mul]
       """
   end
 end

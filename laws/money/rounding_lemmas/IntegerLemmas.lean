@@ -236,4 +236,62 @@ theorem remainder_zero (s c r' e' d : Int) (scaled : c = r' * 10 ^ (e' + d).toNa
   rw [Int.min_eq_left above, show e' - -d = e' + d by omega, scaled]
   simp [Int.mul_assoc]
 
+/-! A1: `Money.Arithmetic.add/2`, `sub/2` and `mult/2` are exact. -/
+
+/-- An operand the A1 laws accept is a triple of a sign, a coefficient and an
+exponent in range. -/
+theorem operand_of {x : Term} (h : «operand?/1» x = .ok (.atom "true")) :
+    ∃ s c e, x = .tuple ⟨[.integer s, .integer c, .integer e]⟩ ∧ (s = 1 ∨ s = -1) ∧ 0 ≤ c ∧
+      -6176 ≤ e ∧ e ≤ 6144 := by
+  unfold «operand?/1» at h
+  split at h
+  · simp only [Lynx.Except.andAlso_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, el⟩, eh⟩ := h
+    obtain ⟨c, rfl⟩ := integer_of ci
+    obtain ⟨e, rfl⟩ := integer_of ei
+    rcases sign_of signed with rfl | rfl
+    · exact ⟨1, c, e, rfl, by simp, ge_of cn, ge_of el, le_of eh⟩
+    · exact ⟨-1, c, e, rfl, by simp, ge_of cn, ge_of el, le_of eh⟩
+  · simp at h
+
+/-- `elem(triple, 2)` is the triple's last entry. -/
+@[simp] theorem third_eval (a b c : Term) :
+    Erlang.erlang.«element/2» (.integer 3) (.tuple ⟨[a, b, c]⟩) = .ok c := by
+  rfl
+
+/-- `Money.Arithmetic.add/2` adds two finite decimals in range exactly, at the
+smaller exponent. -/
+theorem add_eval (sa ca ea sb cb eb : Int) (signed_a : sa = 1 ∨ sa = -1) (nonneg_a : 0 ≤ ca)
+    (low_a : -6176 ≤ ea) (high_a : ea ≤ 6144) (signed_b : sb = 1 ∨ sb = -1) (nonneg_b : 0 ≤ cb)
+    (low_b : -6176 ≤ eb) (high_b : eb ≤ 6144) :
+    ∃ t, Elixir.Money.Arithmetic.«add/2» (decimalTerm sa ca ea) (decimalTerm sb cb eb) =
+        .ok (.tuple #[.atom "ok", decimalTerm t
+          (sa * ca * 10 ^ (ea - min ea eb).toNat + sb * cb * 10 ^ (eb - min ea eb).toNat).natAbs
+          (min ea eb)]) ∧ (t = 1 ∨ t = -1) ∧
+      t * (sa * ca * 10 ^ (ea - min ea eb).toNat + sb * cb * 10 ^ (eb - min ea eb).toNat).natAbs =
+        sa * ca * 10 ^ (ea - min ea eb).toNat + sb * cb * 10 ^ (eb - min ea eb).toNat := by
+  obtain ⟨t, signed, signed_t, product⟩ := sum_sign_eval
+    (sa * ca * 10 ^ (ea - min ea eb).toNat + sb * cb * 10 ^ (eb - min ea eb).toNat) sa sb
+  refine ⟨t, ?_, signed_t, product⟩
+  have left := check_operand_eval sa ca ea signed_a nonneg_a low_a high_a
+  have right := check_operand_eval sb cb eb signed_b nonneg_b low_b high_b
+  have scaled_a := signed_coef_eval sa ca ea (min ea eb) (by omega)
+  have scaled_b := signed_coef_eval sb cb eb (min ea eb) (by omega)
+  simp [Elixir.Money.Arithmetic.«add/2», decimal_keys_sign_exp, left, right, scaled_a, scaled_b,
+    signed, Erlang.erlang.«abs/1»]
+  rfl
+
+/-- `Money.Arithmetic.mult/2` multiplies two finite decimals in range exactly
+when the product's exponent is in range. -/
+theorem mult_eval (sa ca ea sb cb eb : Int) (signed_a : sa = 1 ∨ sa = -1) (nonneg_a : 0 ≤ ca)
+    (low_a : -6176 ≤ ea) (high_a : ea ≤ 6144) (signed_b : sb = 1 ∨ sb = -1) (nonneg_b : 0 ≤ cb)
+    (low_b : -6176 ≤ eb) (high_b : eb ≤ 6144) (low : -6176 ≤ ea + eb) (high : ea + eb ≤ 6144) :
+    Elixir.Money.Arithmetic.«mult/2» (decimalTerm sa ca ea) (decimalTerm sb cb eb) =
+      .ok (.tuple #[.atom "ok", decimalTerm (sa * sb) (ca * cb) (ea + eb)]) := by
+  have left := check_operand_eval sa ca ea signed_a nonneg_a low_a high_a
+  have right := check_operand_eval sb cb eb signed_b nonneg_b low_b high_b
+  simp [Elixir.Money.Arithmetic.«mult/2», Elixir.Money.Arithmetic.«result/3», decimal_keys_all,
+    left, right, low, high]
+  rfl
+
 end Elixir.Money.RoundingLawsTest
