@@ -63,25 +63,25 @@ defmodule Money.RoundingTest do
     end
   end
 
-  test "round_quotient/5 and split_decimal/5 return errors for what they cannot split" do
+  test "round_quotient/5 and split_decimal/4 return errors for what they cannot split" do
     for parts <- [0, -1, 1.5, nil] do
       assert Money.Rounding.round_quotient(Decimal.new(1), parts, 2, 1, :down) ==
                {:error, :invalid_arguments}
 
-      assert Money.Rounding.split_decimal(Decimal.new(1), parts, 2, 1, :down) ==
+      assert Money.Rounding.split_decimal(Decimal.new(1), parts, 2, 1) ==
                {:error, :invalid_arguments}
     end
 
-    assert Money.Rounding.split_decimal(Decimal.new("Infinity"), 3, 2, 1, :down) ==
+    assert Money.Rounding.split_decimal(Decimal.new("Infinity"), 3, 2, 1) ==
              {:error, :infinite_amount}
 
-    assert Money.Rounding.split_decimal(Decimal.new(1, 1, 6145), 3, 2, 1, :down) ==
+    assert Money.Rounding.split_decimal(Decimal.new(1, 1, 6145), 3, 2, 1) ==
              {:error, :exponent_out_of_range}
 
-    assert Money.Rounding.split_decimal(Decimal.new(1, 1, -6177), 3, 2, 1, :down) ==
+    assert Money.Rounding.split_decimal(Decimal.new(1, 1, -6177), 3, 2, 1) ==
              {:error, :exponent_out_of_range}
 
-    assert Money.Rounding.split_decimal(:not_a_decimal, 3, 2, 1, :down) ==
+    assert Money.Rounding.split_decimal(:not_a_decimal, 3, 2, 1) ==
              {:error, :invalid_arguments}
   end
 

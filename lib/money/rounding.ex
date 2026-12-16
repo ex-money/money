@@ -20,7 +20,7 @@ defmodule Money.Rounding do
   @maximum_exponent 6144
 
   # Decimal's default etiny, `Money.Arithmetic`'s smallest exponent:
-  # `split_decimal/5` refuses an amount below it, so that the remainder
+  # `split_decimal/4` refuses an amount below it, so that the remainder
   # never raises `10` to a huge power.
   @minimum_exponent -6176
 
@@ -352,10 +352,11 @@ defmodule Money.Rounding do
   Splits a decimal into `parts` equal shares rounded to the currency's
   unit, and the remainder left over.
 
-  The share is `round_quotient/5` of the amount. When the rounding mode
-  chooses a share that leaves a remainder of the other sign from the
-  amount, the share is rounded towards zero, with `:down`, instead.
-  The remainder is computed with integers, exactly.
+  The share is the largest whole number of rounding units that `parts`
+  shares can take from the amount: `round_quotient/5` of the amount with
+  `:down`. No rounding mode applies, since a share rounded away from
+  zero would leave a remainder of the other sign from the amount. The
+  remainder is computed with integers, exactly.
 
   ### Arguments
 
@@ -363,8 +364,7 @@ defmodule Money.Rounding do
 
   * `parts` is the number of shares, a positive integer.
 
-  * `digits`, `increment` and `rounding_mode` are as for
-    `round_decimal/4`.
+  * `digits` and `increment` are as for `round_decimal/4`.
 
   ### Returns
 
@@ -380,40 +380,25 @@ defmodule Money.Rounding do
 
   ### Examples
 
-      iex> Money.Rounding.split_decimal(Decimal.new("200"), 3, 2, 1, :half_even)
+      iex> Money.Rounding.split_decimal(Decimal.new("200"), 3, 2, 1)
       {:ok, {Decimal.new("66.66"), Decimal.new("0.02")}}
 
-      iex> Money.Rounding.split_decimal(Decimal.new("-200"), 3, 2, 1, :half_even)
+      iex> Money.Rounding.split_decimal(Decimal.new("-200"), 3, 2, 1)
       {:ok, {Decimal.new("-66.66"), Decimal.new("-0.02")}}
 
   """
-  @spec split_decimal(
-          Decimal.t(),
-          pos_integer(),
-          non_neg_integer(),
-          pos_integer(),
-          rounding_mode()
-        ) :: {:ok, {Decimal.t(), Decimal.t()}} | {:error, reason()}
-  def split_decimal(%Decimal{coef: :NaN} = amount, _parts, _digits, _increment, _rounding_mode) do
+  @spec split_decimal(Decimal.t(), pos_integer(), non_neg_integer(), pos_integer()) ::
+          {:ok, {Decimal.t(), Decimal.t()}} | {:error, reason()}
+  def split_decimal(%Decimal{coef: :NaN} = amount, _parts, _digits, _increment) do
     {:ok, {amount, amount}}
   end
 
-  def split_decimal(%Decimal{exp: exp}, _parts, _digits, _increment, _rounding_mode)
+  def split_decimal(%Decimal{exp: exp}, _parts, _digits, _increment)
       when is_integer(exp) and exp < @minimum_exponent do
     {:error, :exponent_out_of_range}
   end
 
-  def split_decimal(amount, parts, digits, increment, rounding_mode) do
-    with {:ok, share} <- round_quotient(amount, parts, digits, increment, rounding_mode) do
-      if difference(amount, parts, share) < 0 do
-        split_down(amount, parts, digits, increment)
-      else
-        {:ok, {share, remainder(amount, parts, share)}}
-      end
-    end
-  end
-
-  defp split_down(amount, parts, digits, increment) do
+  def split_decimal(amount, parts, digits, increment) do
     with {:ok, share} <- round_quotient(amount, parts, digits, increment, :down) do
       {:ok, {share, remainder(amount, parts, share)}}
     end

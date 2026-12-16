@@ -7,13 +7,11 @@ public import RoundingLemmas
 
 /-!
 Lemmas for the splitting laws S1 to S4 of the group "rounding" of
-`Money.RoundingLawsTest`, about `Money.Rounding.split_decimal/5`.
+`Money.RoundingLawsTest`, about `Money.Rounding.split_decimal/4`.
 
 With `N / D` the amount over the rounding unit, exactly, and `P = D * parts`,
-`round_quotient/5` gives `N / P + a` units with `a` zero or one, and the
-difference `difference/3` computes is `N - (N / P + a) * P`. When `a` is one
-that is `N % P - P`, below zero, and `split_decimal/5` rounds again with
-`:down`, so the share is always `N / P` units and the remainder `N % P`.
+`split_decimal/4` takes `round_quotient/5` with `:down`, `N / P` units, as the
+share, and the remainder `difference/3` computes is `N % P` units.
 -/
 
 open Lynx
@@ -138,79 +136,40 @@ theorem difference_exact (c e d i p k : Int) :
     rw [lowest, shifted, zero]
     simp [exact, up, Int.mul_comm, Int.mul_assoc, Int.mul_left_comm]
 
-/-- `round_quotient/5` moves the quotient by zero or one increment. -/
-theorem quotient_coef_away (mode : String) (s c e d i p : Int) (nonneg : 0 ≤ c)
-    (positive : 0 < i) (parts : 1 ≤ p) :
-    ∃ a, (a = 0 ∨ a = 1) ∧ quotientCoef mode s c e d i p =
-      ((scaled c (e + d) i).1 / ((scaled c (e + d) i).2 * p) + a) * i := by
-  obtain ⟨numerator, unit⟩ := scaled_bounds c (e + d) i nonneg positive
-  have quotient : 0 ≤ (scaled c (e + d) i).1 / ((scaled c (e + d) i).2 * p) :=
-    Int.ediv_nonneg numerator (Int.mul_nonneg (Int.le_of_lt unit) (by omega))
-  refine ⟨_, ?_, rfl⟩
-  have low := away_nonneg mode s _ (2 * ((scaled c (e + d) i).1 % ((scaled c (e + d) i).2 * p)))
-    ((scaled c (e + d) i).2 * p) quotient
-  have high := away_le_one mode s _ (2 * ((scaled c (e + d) i).1 % ((scaled c (e + d) i).2 * p)))
-    ((scaled c (e + d) i).2 * p) quotient
-  omega
-
 /-- `round_quotient/5` with `:down` keeps the quotient. -/
 theorem quotient_coef_down (s c e d i p : Int) :
     quotientCoef "down" s c e d i p =
       ((scaled c (e + d) i).1 / ((scaled c (e + d) i).2 * p)) * i := by
   simp [quotientCoef, away]
 
-/-- `split_decimal/5` on a finite amount and valid arguments: whatever the mode,
-the share is the exact quotient by `parts` units, truncated, and the remainder is
-what is left over. -/
-theorem split_decimal_eval (mode : String) (named : mode ∈ modes) (s c e d i p : Int)
+/-- `split_decimal/4` on a finite amount and valid arguments: the share is the
+exact quotient by `parts` units, truncated, and the remainder is what is left
+over. -/
+theorem split_decimal_eval (s c e d i p : Int)
     (signed : s = 1 ∨ s = -1) (nonneg : 0 ≤ c) (above : -6176 ≤ e) (bounded : e ≤ 6144)
     (digits : 0 ≤ d) (positive : 0 < i) (parts : 1 ≤ p) :
-    «split_decimal/5» (decimalTerm s c e) (.integer p) (.integer d) (.integer i) (.atom mode) =
+    «split_decimal/4» (decimalTerm s c e) (.integer p) (.integer d) (.integer i) =
       .ok (.tuple #[.atom "ok", .tuple #[
         decimalTerm s ((exact c (e + d) i).1 / ((exact c (e + d) i).2 * p) * i) (-d),
         remainderTerm s ((exact c (e + d) i).1 % ((exact c (e + d) i).2 * p)) (min e (-d))]]) := by
+  have truncated := round_quotient_eval "down" (by simp [modes]) s c e d i p signed nonneg bounded
+    digits positive parts
+  rw [quotient_coef_down, scaled_quotient c (e + d) i p nonneg positive parts] at truncated
+  have left := remainder_eval s c e s ((exact c (e + d) i).1 / ((exact c (e + d) i).2 * p) * i) d p
+  rw [difference_exact] at left
   obtain ⟨_, unit⟩ := exact_bounds c (e + d) i nonneg positive
   have whole : 0 < ((exact c (e + d) i).2 * p) := Int.mul_pos unit (by omega)
   have divided := Int.mul_ediv_add_emod (exact c (e + d) i).1 ((exact c (e + d) i).2 * p)
-  have low := Int.emod_nonneg (exact c (e + d) i).1 (show ((exact c (e + d) i).2 * p) ≠ 0 by omega)
-  have high := Int.emod_lt_of_pos (exact c (e + d) i).1 whole
-  obtain ⟨a, moved, coef⟩ := quotient_coef_away mode s c e d i p nonneg positive parts
-  rw [scaled_quotient c (e + d) i p nonneg positive parts] at coef
-  have first :=
-    round_quotient_eval mode named s c e d i p signed nonneg bounded digits positive parts
-  have again := round_quotient_eval "down" (by simp [modes]) s c e d i p signed nonneg bounded
-    digits positive parts
-  rw [coef] at first
-  rw [quotient_coef_down, scaled_quotient c (e + d) i p nonneg positive parts] at again
-  have tried :=
-    difference_eval s c e s (((exact c (e + d) i).1 / ((exact c (e + d) i).2 * p) + a) * i) d p
-  rw [difference_exact] at tried
-  have kept := difference_eval s c e s ((exact c (e + d) i).1 / ((exact c (e + d) i).2 * p) * i) d p
-  rw [difference_exact] at kept
-  have left := remainder_eval s c e s ((exact c (e + d) i).1 / ((exact c (e + d) i).2 * p) * i) d p
-  rw [difference_exact] at left
   have notsmall : ¬ e < -6176 := by omega
   generalize (exact c (e + d) i).1 / ((exact c (e + d) i).2 * p) = q at *
   generalize (exact c (e + d) i).1 % ((exact c (e + d) i).2 * p) = r at *
   generalize ((exact c (e + d) i).2 * p) = n at *
   generalize (exact c (e + d) i).1 = x at *
-  have truncated : x - q * n = r := by
+  have rest : x - q * n = r := by
     rw [Int.mul_comm]
     omega
-  rw [truncated] at kept left
-  rcases moved with rfl | rfl
-  · rw [Int.add_zero] at first tried
-    rw [truncated] at tried
-    have kept_sign : ¬ r < 0 := by omega
-    simp [«split_decimal/5», decimal_keys_coef, decimal_keys_exp, first, tried, left, notsmall,
-      kept_sign]
-  · have over : x - (q + 1) * n = r - n := by
-      rw [Int.add_mul, Int.one_mul, Int.mul_comm q n]
-      omega
-    rw [over] at tried
-    have negative : r - n < 0 := by omega
-    simp [«split_decimal/5», «split_down/4», decimal_keys_coef, decimal_keys_exp, first, tried,
-      again, left, notsmall, negative]
+  rw [rest] at left
+  simp [«split_decimal/4», decimal_keys_coef, decimal_keys_exp, truncated, left, notsmall]
 
 /-! The laws' specifications on the result `split_decimal_eval` gives. -/
 

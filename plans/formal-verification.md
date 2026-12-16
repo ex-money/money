@@ -1,8 +1,8 @@
 # Formal verification with Lynx
 
-**Status:** planning, 2026-12-16
+**Status:** in progress, 2026-12-16
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.4.1, and every candidate in the table except `Money.Financial` now has laws. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -61,7 +61,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 * **A long amount's remainder takes the other sign** — `split_with_rounding/3` rounded the quotient `Money.Arithmetic.div/2` had already rounded to 34 digits, so for an amount of 33 or more digits just below a multiple of the parts the share crossed the unit boundary and the `:down` retry, rounding the same quotient, could not recover: USD 140.01999999999999999999999999999999 in 7001 parts left -1E-32, and 268 of 336 constructed amounts of 34 to 42 digits failed S3. An exponent above 6144 or below -6176 raised from `div!/2`. Found while stating S3 (2026-12-15) and fixed for 6.4.1: `Money.Rounding.split_decimal/5` rounds the exact quotient with `round_quotient/5` and computes the remainder with integers; the share is unchanged on 1,910,160 ordinary cases.
 
-* **The rounding mode never changes a split** — the proof of S1 to S3 shows that a remainder of the money's sign below `n` units leaves one share only, the quotient truncated to whole units: a mode that rounds away from zero leaves a remainder of the other sign, and the `:down` retry undoes it. So `:rounding_mode` has no effect on `split/3` for a finite amount, though the doc describes it as rounding with the mode. Found while proving S3 (2026-12-16); open for Kip.
+* **The rounding mode never changes a split** — the proof of S1 to S3 shows that a remainder of the money's sign below `n` units leaves one share only, the quotient truncated to whole units: a mode that rounds away from zero leaves a remainder of the other sign, and the `:down` retry undoes it. So `:rounding_mode` has no effect on `split/3` for a finite amount, though the doc described it as rounding with the mode. Found while proving S3 (2026-12-16). Decided (Kip, 2026-12-16): document the truncation. `split_decimal/4` takes no mode and truncates with `:down` once; `split/3` still checks `:rounding_mode`, and its doc says the share is always truncated. S1 to S4 are restated without the mode.
 
 ### `Money.spread/3`
 
@@ -123,7 +123,7 @@ Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under o
 
 * **A pure core that takes the currency** — `Money.round/2` reads the currency with `Money.Currency.currency_for_code/1`, which a law cannot reach (see "Limits"). Move the rounding into public `@doc false` functions that take the `%Localize.Currency{}` struct, for example `Money.Rounding.round(amount, currency, options)`, and keep `Money.round/2` as the lookup followed by that call. The core returns its errors as data (`{:error, {:invalid_digits, value}}`) and the wrapper builds the message, because a message built with `inspect/1` must be cut off and an error branch that reaches it cannot be proven.
 
-* **Round once to the increment** — done for 6.4.1: the private `round_amount/4` divides the coefficient by the increment with integers and lets `Decimal.round/3` choose the neighbour from a two-place stand-in for the quotient (sign, parity, fraction against one half), so the division is exact and needs no Decimal context. A law over it is integer division and `omega`, as Localize's `increment_chooses_multiple/6` for `Localize.Utils.Decimal.round_to_increment/3` (committed `37fb0147` on Localize's `formal-verification` branch, in no released Localize) shows. Whether Money keeps its own implementation and proof or later calls Localize's, which needs a Localize floor above `~> 1.5`, is Kip's decision.
+* **Round once to the increment** — done for 6.4.1: the private `round_amount/4` divides the coefficient by the increment with integers and lets `Decimal.round/3` choose the neighbour from a two-place stand-in for the quotient (sign, parity, fraction against one half), so the division is exact and needs no Decimal context. A law over it is integer division and `omega`, as Localize's `increment_chooses_multiple/6` for `Localize.Utils.Decimal.round_to_increment/3` (committed `37fb0147` on Localize's `formal-verification` branch, in no released Localize) shows. Decided (Kip, 2026-12-16): Money keeps its own implementation and proofs. Localize's `round_to_increment/3` is on its `main` but in no release up to 1.14.3, would need a Localize floor above `~> 1.5`, and does not cover what Money's core shares with `split/3`, `spread/3` and `to_integer_exp/2` (errors as data, amounts wider than 34 digits).
 
 * **Invariant predicate and data test** — `Money.Rounding.currency_shaped?/1` (digits, cash digits and ISO digits are non-negative integers or `nil` where CLDR allows it, increments are non-negative integers or `nil`), with an ExUnit test that runs it over `Localize.Currency.known_currency_codes/0` and over currencies built with `Money.Currency.new/2`.
 
@@ -189,11 +189,12 @@ The spike set this up on this branch, following Localize:
 
 ## Tasks
 
-* [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
-
-* [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
 ### Done
+
+* [x] **Settle the rounding mode of `split/3` and Localize's rounding** — `split/3` documents its truncated share and `split_decimal/4` takes no mode, with S1 to S4 restated; Money keeps its own rounding core rather than Localize's `round_to_increment/3`. 2026-12-16, Kip.
+
+* [x] **Choose the first picks** — `round/2` and `split/3`, then every candidate in the table; all are proven. 2026-12-15, Kip.
 
 * [x] **Prove M1 and M2 for `sum/2`** — `Money.sum/2` adds monies of one currency through `Money.Arithmetic.sum_money/1`, a fold of `add_money/2` that stops at the first error; an empty list, a value that is not a money and an add error part-way return errors where they raised. Laws `sum_money_exact/2` (a non-empty list of monies of one currency with finite amounts in range sums exactly, at the lowest exponent, with the last money's format options) and `sum_money_refuses_currencies/6` (a money of another currency after them is always refused, whatever follows), with `rounding_lemmas/SumLemmas.lean`. 2026-12-16, branch `formal-verification`.
 
@@ -225,7 +226,7 @@ The spike set this up on this branch, following Localize:
 
 * [x] **Spread exactly in `spread/3`** — `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes the shares with integers, so cash shares add up and wide amounts and number portions spread evenly. 2026-12-16, branch `formal-verification`, for 6.4.1.
 
-* [x] **Prove S1 to S4 over `split_decimal/5`** — in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SplittingLemmas.lean`: `split_decimal_conserves/7` (S1), `split_decimal_shaped/7` (S2) and `split_decimal_bounded/7` (S3) for every finite amount with exponent -6176 to 6144, parts, digits, increment and mode, which also gives S4's `{:ok, {share, remainder}}`; `split_decimal_refuses_exponents/7` and `split_decimal_refuses_parts/7` the S4 errors. `split_decimal_eval` shows the share is always the truncated quotient. 2026-12-16, branch `formal-verification`.
+* [x] **Prove S1 to S4 over `split_decimal/5`** — in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SplittingLemmas.lean`: `split_decimal_conserves/7` (S1), `split_decimal_shaped/7` (S2) and `split_decimal_bounded/7` (S3) for every finite amount with exponent -6176 to 6144, parts, digits, increment and mode, which also gives S4's `{:ok, {share, remainder}}`; `split_decimal_refuses_exponents/7` and `split_decimal_refuses_parts/7` the S4 errors. `split_decimal_eval` shows the share is always the truncated quotient. 2026-12-16, branch `formal-verification`; restated the same day over `split_decimal/4`, which takes no mode (laws of arity 6).
 
 * [x] **Prove R6 over `Money.round/2`** — `round_returns_tokens/3` in `laws/money_laws_test.exs`: a money whose currency is a nine-byte binary (a digital token) comes back unchanged, whatever its amount and options. 2026-12-15, branch `formal-verification`.
 

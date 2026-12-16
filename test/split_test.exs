@@ -95,6 +95,22 @@ defmodule Money.SplitTest do
     assert failures == []
   end
 
+  test "Money.split/3 truncates the share whatever the rounding mode" do
+    for mode <- Money.RoundingOracle.modes() do
+      assert Money.split(Money.new(:USD, 200), 3, rounding_mode: mode) ==
+               {Money.new(:USD, "66.66"), Money.new(:USD, "0.02")}
+
+      assert Money.split(Money.new(:USD, "-200"), 3, rounding_mode: mode) ==
+               {Money.new(:USD, "-66.66"), Money.new(:USD, "-0.02")}
+
+      assert Money.split(Money.new(:USD, "1.99"), 2, rounding_mode: mode) ==
+               {Money.new(:USD, "0.99"), Money.new(:USD, "0.01")}
+    end
+
+    assert Money.split(Money.new(:USD, 200), 3, rounding_mode: :bogus) ==
+             {:error, {ArgumentError, "Invalid :rounding_mode. Found :bogus"}}
+  end
+
   test "Money.split/3 rounds the exact quotient of a long amount" do
     money = %Money{
       currency: :USD,

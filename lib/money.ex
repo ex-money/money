@@ -2486,8 +2486,11 @@ defmodule Money do
 
   ### Options
 
-  * See `Money.round/2`; any options are passed to
-    this function.
+  * `:currency_digits` and `:cash` choose the rounding unit, as for
+    `Money.round/2`.
+
+  * `:rounding_mode` is checked as for `Money.round/2` but does not
+    change the result: the share is always truncated towards zero.
 
   ### Returns
 
@@ -2504,12 +2507,13 @@ defmodule Money do
   Returns a tuple `{dividend, remainder}` as the function result
   derived as follows:
 
-  1. Round the exact quotient of the money and `parts` to the
-    precision of the currency, as `Money.round/2` would, without
-    forming the quotient, so an amount of any width is rounded once.
-    If the rounding mode results in a remainder whose sign is the
-    opposite of the money's, the rounding is done again using rounding
-    mode `:down`. A digital token is not rounded: its share is the
+  1. Take the largest whole number of rounding units of the currency
+    that `parts` shares of the money can hold: the exact quotient of
+    the money and `parts`, truncated towards zero to the rounding unit,
+    without forming the quotient, so an amount of any width is
+    truncated once. A share rounded away from zero would leave a
+    remainder of the other sign from the money, so no rounding mode
+    applies. A digital token is not rounded: its share is the
     quotient.
 
   2. Return two numbers: the share and any remainder that could not be
@@ -2564,12 +2568,13 @@ defmodule Money do
     {:error, {ArgumentError, "Cannot split money into #{inspect(parts)} parts"}}
   end
 
-  # `Money.Rounding.split_decimal/5` rounds the exact quotient, so the
-  # share is never rounded twice, and gives the remainder the money's
-  # sign. Its errors are turned into messages as `round/2`'s are.
+  # `Money.Rounding.split_decimal/4` truncates the exact quotient, so the
+  # share is never rounded twice and the remainder takes the money's
+  # sign. The rounding mode is checked, as for `round/2`, but not used.
+  # Its errors are turned into messages as `round/2`'s are.
   defp split_money(%Money{currency: code, amount: amount}, parts, options) do
-    with {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options) do
-      case Money.Rounding.split_decimal(amount, parts, digits, increment, rounding_mode) do
+    with {:ok, {digits, increment, _rounding_mode}} <- rounding_terms(code, options) do
+      case Money.Rounding.split_decimal(amount, parts, digits, increment) do
         {:ok, {share, remainder}} ->
           {%Money{currency: code, amount: share}, %Money{currency: code, amount: remainder}}
 

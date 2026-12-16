@@ -5,7 +5,7 @@ defmodule Money.RoundingLawsTest do
   # Laws for `Money.Rounding.round_decimal/4`, the integer core of
   # `Money.round/2`: R1 (totality), R2 (the shape of the result), R3 (the
   # chosen neighbour), R4 (idempotence) and R5 (monotonicity) of
-  # plans/formal-verification.md; for `split_decimal/5`, the core of
+  # plans/formal-verification.md; for `split_decimal/4`, the core of
   # `Money.split/3`: S1 to S4; for `spread_decimal/5`, the core of
   # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
   # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
@@ -1112,121 +1112,113 @@ defmodule Money.RoundingLawsTest do
       """
 
     # S1: conservation.
-    law split_decimal_conserves(sign, coef, exp, parts, digits, increment, mode),
+    law split_decimal_conserves(sign, coef, exp, parts, digits, increment),
       requires:
         sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
           exp >= -6176 and exp <= 6144 and is_integer(parts) and parts >= 1 and
-          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
-          mode?(mode),
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0,
       ensures:
         conserved?(
-          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode),
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment),
           sign,
           coef,
           exp,
           parts
         ),
       proof: ~LEAN"""
-      simp only [«split_decimal_conserves:requires/7», Lynx.Term.true,
+      simp only [«split_decimal_conserves:requires/6», Lynx.Term.true,
         Lynx.Except.andAlso_eq_true] at requires
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩,
-        moded⟩ := requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩ :=
+        requires
       obtain ⟨c, rfl⟩ := integer_of ci
       obtain ⟨e, rfl⟩ := integer_of ei
       obtain ⟨p, rfl⟩ := integer_of pi
       obtain ⟨d, rfl⟩ := integer_of di
       obtain ⟨i, rfl⟩ := integer_of ii
-      obtain ⟨m, rfl, named⟩ := mode_of moded
       obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
         rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
-      have split := split_decimal_eval m named s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
+      have split := split_decimal_eval s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
         (ge_of dn) (gt_of ip) (ge_of pp)
       have conserved := split_conserved s c e d i p sign_one (ge_of cn) (gt_of ip) (ge_of pp)
-      simp [«split_decimal_conserves:ensures/7», decimal_eval, split, conserved]
+      simp [«split_decimal_conserves:ensures/6», decimal_eval, split, conserved]
       """
 
     # S2: the share is a non-negative multiple of the increment at
     # `digits` fraction digits, with the amount's sign.
-    law split_decimal_shaped(sign, coef, exp, parts, digits, increment, mode),
+    law split_decimal_shaped(sign, coef, exp, parts, digits, increment),
       requires:
         sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
           exp >= -6176 and exp <= 6144 and is_integer(parts) and parts >= 1 and
-          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
-          mode?(mode),
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0,
       ensures:
         split_shaped?(
-          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode),
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment),
           sign,
           digits,
           increment
         ),
       proof: ~LEAN"""
-      simp only [«split_decimal_shaped:requires/7», Lynx.Term.true,
+      simp only [«split_decimal_shaped:requires/6», Lynx.Term.true,
         Lynx.Except.andAlso_eq_true] at requires
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩,
-        moded⟩ := requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩ :=
+        requires
       obtain ⟨c, rfl⟩ := integer_of ci
       obtain ⟨e, rfl⟩ := integer_of ei
       obtain ⟨p, rfl⟩ := integer_of pi
       obtain ⟨d, rfl⟩ := integer_of di
       obtain ⟨i, rfl⟩ := integer_of ii
-      obtain ⟨m, rfl, named⟩ := mode_of moded
       obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
         rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
-      have split := split_decimal_eval m named s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
+      have split := split_decimal_eval s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
         (ge_of dn) (gt_of ip) (ge_of pp)
       obtain ⟨share, left⟩ := split_nonneg c e d i p (ge_of cn) (gt_of ip) (ge_of pp)
       have shaped := split_shaped s _ _ (min e (-d)) d i share left (gt_of ip)
-      simp [«split_decimal_shaped:ensures/7», decimal_eval, split, shaped]
+      simp [«split_decimal_shaped:ensures/6», decimal_eval, split, shaped]
       """
 
     # S3: the remainder has the amount's sign and is less than `parts` units.
-    law split_decimal_bounded(sign, coef, exp, parts, digits, increment, mode),
+    law split_decimal_bounded(sign, coef, exp, parts, digits, increment),
       requires:
         sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
           exp >= -6176 and exp <= 6144 and is_integer(parts) and parts >= 1 and
-          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
-          mode?(mode),
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0,
       ensures:
         bounded?(
-          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode),
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment),
           sign,
           parts,
           digits,
           increment
         ),
       proof: ~LEAN"""
-      simp only [«split_decimal_bounded:requires/7», Lynx.Term.true,
+      simp only [«split_decimal_bounded:requires/6», Lynx.Term.true,
         Lynx.Except.andAlso_eq_true] at requires
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩,
-        moded⟩ := requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩ :=
+        requires
       obtain ⟨c, rfl⟩ := integer_of ci
       obtain ⟨e, rfl⟩ := integer_of ei
       obtain ⟨p, rfl⟩ := integer_of pi
       obtain ⟨d, rfl⟩ := integer_of di
       obtain ⟨i, rfl⟩ := integer_of ii
-      obtain ⟨m, rfl, named⟩ := mode_of moded
       obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
         rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
-      have split := split_decimal_eval m named s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
+      have split := split_decimal_eval s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
         (ge_of dn) (gt_of ip) (ge_of pp)
       have bounded := split_bounded s c e d i p (ge_of cn) (gt_of ip) (ge_of pp)
-      simp [«split_decimal_bounded:ensures/7», decimal_eval, split, bounded]
+      simp [«split_decimal_bounded:ensures/6», decimal_eval, split, bounded]
       """
 
     # S4, with S1 to S3, which return `{:ok, {share, remainder}}` for every
     # finite amount and valid arguments: an exponent outside -6176 to 6144
     # returns an error.
-    law split_decimal_refuses_exponents(sign, coef, exp, parts, digits, increment, mode),
+    law split_decimal_refuses_exponents(sign, coef, exp, parts, digits, increment),
       requires:
         sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
           (exp < -6176 or exp > 6144),
       ensures:
-        exponent_error?(
-          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode)
-        ),
+        exponent_error?(Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment)),
       proof: ~LEAN"""
-      simp only [«split_decimal_refuses_exponents:requires/7», Lynx.Term.true,
+      simp only [«split_decimal_refuses_exponents:requires/6», Lynx.Term.true,
         Lynx.Except.andAlso_eq_true, Lynx.Except.orElse_eq_true] at requires
       obtain ⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, outside⟩ := requires
       obtain ⟨c, rfl⟩ := integer_of ci
@@ -1236,27 +1228,25 @@ defmodule Money.RoundingLawsTest do
       have keys_coef := decimal_keys_coef s c e
       have keys_exp := decimal_keys_exp s c e
       by_cases small : e < -6176
-      · simp [«split_decimal_refuses_exponents:ensures/7», decimal_eval, «exponent_error?/1»,
-          Rounding.«split_decimal/5», keys_coef, keys_exp, small]
+      · simp [«split_decimal_refuses_exponents:ensures/6», decimal_eval, «exponent_error?/1»,
+          Rounding.«split_decimal/4», keys_coef, keys_exp, small]
       · have large : 6144 < e := by
           simp [small] at outside
           omega
-        simp [«split_decimal_refuses_exponents:ensures/7», decimal_eval, «exponent_error?/1»,
-          Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
+        simp [«split_decimal_refuses_exponents:ensures/6», decimal_eval, «exponent_error?/1»,
+          Rounding.«split_decimal/4», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
           large]
       """
 
     # S4: parts that are not a positive integer return an error.
-    law split_decimal_refuses_parts(sign, coef, exp, parts, digits, increment, mode),
+    law split_decimal_refuses_parts(sign, coef, exp, parts, digits, increment),
       requires:
         sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
           exp >= -6176 and exp <= 6144 and not (is_integer(parts) and parts >= 1),
       ensures:
-        invalid_error?(
-          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode)
-        ),
+        invalid_error?(Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment)),
       proof: ~LEAN"""
-      simp only [«split_decimal_refuses_parts:requires/7», Lynx.Term.true,
+      simp only [«split_decimal_refuses_parts:requires/6», Lynx.Term.true,
         Lynx.Except.andAlso_eq_true] at requires
       obtain ⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, invalid⟩ := requires
       obtain ⟨c, rfl⟩ := integer_of ci
@@ -1270,14 +1260,14 @@ defmodule Money.RoundingLawsTest do
       by_cases whole : ∃ n, parts = .integer n
       · obtain ⟨n, rfl⟩ := whole
         have below : n < 1 := by simpa using invalid
-        simp [«split_decimal_refuses_parts:ensures/7», decimal_eval, «invalid_error?/1»,
-          Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
+        simp [«split_decimal_refuses_parts:ensures/6», decimal_eval, «invalid_error?/1»,
+          Rounding.«split_decimal/4», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
           large, below,
           Erlang.erlang.«not/1»]
       · have other : Erlang.erlang.«is_integer/1» parts = .ok (.atom "false") := by
           cases parts <;> simp_all [Erlang.erlang.«is_integer/1», Lynx.Term.false]
-        simp [«split_decimal_refuses_parts:ensures/7», decimal_eval, «invalid_error?/1»,
-          Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
+        simp [«split_decimal_refuses_parts:ensures/6», decimal_eval, «invalid_error?/1»,
+          Rounding.«split_decimal/4», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
           large, other,
           Erlang.erlang.«not/1»]
       """
