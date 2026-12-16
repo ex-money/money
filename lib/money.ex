@@ -85,14 +85,9 @@ defmodule Money do
   # as bankers rounding
   @default_rounding_mode :half_even
 
-  # The rounding modes of `Decimal.Context`, which `Money.round/2` accepts.
-  @rounding_modes [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up]
-
-  # The bounds of Decimal's default context: `Money.round/2` rounds to at
-  # most 6143 fraction digits (its `emin`) and rounds amounts whose
-  # exponent is at most 6144 (its `emax`), so the integers it computes
-  # stay small.
-  @maximum_digits 6143
+  # The bounds of Decimal's default context: `Money.round/2` rounds
+  # amounts whose exponent is at most 6144 (its `emax`), so the integers
+  # it computes stay small. `Money.Rounding` bounds the digits.
   @maximum_exponent 6144
   @minimum_exponent -6176
 
@@ -2834,15 +2829,41 @@ defmodule Money do
     end
   end
 
-  # The digits, the increment and the rounding mode `round/2` and
-  # `split/3` round with, from the currency and the options.
+  # The digits, the increment and the rounding mode `round/2`, `split/3`,
+  # `spread/3` and `to_integer_exp/2` round with. `Money.Rounding` chooses
+  # them from the currency and the options and returns its errors as
+  # data, which become messages here.
   defp rounding_terms(code, options) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code),
-         {:ok, digits, _options} <- digits_from_options(currency, options),
-         {:ok, increment} <- increment_from_options(currency, options),
-         {:ok, rounding_mode} <- rounding_mode_from_options(options) do
-      {:ok, {digits, increment, rounding_mode}}
+    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
+      case Money.Rounding.rounding_terms(currency, options) do
+        {:ok, terms} -> {:ok, terms}
+        {:error, reason} -> {:error, terms_error(reason, code)}
+      end
     end
+  end
+
+  defp terms_error({:invalid_digits, digits}, _code) do
+    invalid_digits_error(digits)
+  end
+
+  defp terms_error({:invalid_currency_digits, digits}, code) do
+    {Money.InvalidCurrencyError,
+     "The currency #{inspect(code)} has invalid digits. Found #{inspect(digits)}"}
+  end
+
+  defp terms_error({:invalid_increment, increment}, code) do
+    {Money.InvalidCurrencyError,
+     "The currency #{inspect(code)} has an invalid rounding increment. " <>
+       "Found #{inspect(increment)}"}
+  end
+
+  defp terms_error({:invalid_rounding_mode, rounding_mode}, _code) do
+    {ArgumentError, "Invalid :rounding_mode. Found #{inspect(rounding_mode)}"}
+  end
+
+  defp terms_error({:invalid_currency, currency}, code) do
+    {Money.InvalidCurrencyError,
+     "The currency #{inspect(code)} is not a currency. Found #{inspect(currency)}"}
   end
 
   # The increment is counted in units of the last digit, so `5` with two
@@ -2872,42 +2893,6 @@ defmodule Money do
 
   defp rounding_error(:invalid_arguments, amount) do
     {Money.InvalidAmountError, "Cannot round amount #{inspect(amount)}"}
-  end
-
-  # A currency defined with `Money.Currency.new/2` and no
-  # `:cash_round_nearest` or `:round_nearest` has a `nil` increment, and
-  # one with neither has `0`: both round to the last digit.
-  defp increment_from_options(currency, options) do
-    increment =
-      if Keyword.get(options, :currency_digits) == :cash do
-        currency.cash_rounding
-      else
-        currency.rounding
-      end
-
-    case increment do
-      increment when increment in [0, nil] ->
-        {:ok, 1}
-
-      increment when is_integer(increment) and increment > 0 ->
-        {:ok, increment}
-
-      other ->
-        {:error,
-         {Money.InvalidCurrencyError,
-          "The currency #{inspect(currency.code)} has an invalid rounding increment. " <>
-            "Found #{inspect(other)}"}}
-    end
-  end
-
-  defp rounding_mode_from_options(options) do
-    rounding_mode = Keyword.get(options, :rounding_mode, @default_rounding_mode)
-
-    if rounding_mode in @rounding_modes do
-      {:ok, rounding_mode}
-    else
-      {:error, {ArgumentError, "Invalid :rounding_mode. Found #{inspect(rounding_mode)}"}}
-    end
   end
 
   @doc """
@@ -3523,29 +3508,11 @@ defmodule Money do
   defp digits_from_options(currency_data, options) when is_list(options) do
     {fractional_digits, options} = Keyword.pop(options, :currency_digits)
 
-    case do_digits_from_options(currency_data, fractional_digits) do
+    case Money.Rounding.currency_digits(currency_data, fractional_digits) do
       {:ok, digits} -> {:ok, digits, options}
-      :error -> {:error, invalid_digits_error(fractional_digits)}
-      other -> other
+      {:error, reason} -> {:error, terms_error(reason, currency_data.code)}
     end
   end
-
-  defp do_digits_from_options(currency_data, :iso), do: iso_digits_from_currency(currency_data)
-  defp do_digits_from_options(currency_data, nil), do: iso_digits_from_currency(currency_data)
-  defp do_digits_from_options(currency_data, :cash), do: Map.fetch(currency_data, :cash_digits)
-  defp do_digits_from_options(currency_data, :accounting), do: Map.fetch(currency_data, :digits)
-
-  defp do_digits_from_options(_currency_data, integer)
-       when is_integer(integer) and integer in 0..@maximum_digits,
-       do: {:ok, integer}
-
-  defp do_digits_from_options(_currency_data, other),
-    do: {:error, invalid_digits_error(other)}
-
-  # Some historic currencies (for example :BGN) have no ISO 4217 digit
-  # definition and carry `iso_digits: nil`, so we fall back to `:digits`.
-  defp iso_digits_from_currency(%{iso_digits: nil, digits: d}), do: {:ok, d}
-  defp iso_digits_from_currency(currency_data), do: Map.fetch(currency_data, :iso_digits)
 
   defp invalid_digits_error(other),
     do:

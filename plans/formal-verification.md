@@ -191,13 +191,13 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Choose the first picks** — Kip chooses among `round/2` and `split/3` (proposed), `to_integer_exp/2`, or others, and whether Money rounds with Localize's `round_to_increment/3` once released or with its own integer core.
 
-* [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
-
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
 * [ ] **Prove A2 for `Money.Arithmetic`** — two currencies always give `{:error, …}`. Blocked on Lynx: `Money.add/2` builds its different-currency message with `inspect/1`, and Lynx does not support cycles between modules, while `Kernel.inspect/1` reaches `Inspect`, `Macro`, `Access` and `IO.ANSI`, which all call back into `Kernel`.
 
 ### Done
+
+* [x] **Resolve options in the core and prove R1 over them** — `Money.Rounding.rounding_terms/2` chooses the digits, increment and mode from a `%Localize.Currency{}` and the options, errors as data, for `round/2`, `split/3`, `spread/3` and `to_integer_exp/2`; `currency_shaped?/1` holds for every CLDR currency (data test). Law `rounding_terms_total/2`: for any currency and options term, usable terms or an error, never an exception (`OptionLemmas.lean`). 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove R1 for invalid amounts** — `round_decimal_refuses_invalid_amounts/4`: an amount that is not a finite decimal, whatever term it is and whatever the other arguments, gives NaN back unchanged or an error. With `round_decimal_shaped/6`, `round_decimal_refuses_large_exponents/6` and `round_decimal_refuses_invalid_arguments/6`, `round_decimal/4` never raises. 2026-12-16, branch `formal-verification`.
 

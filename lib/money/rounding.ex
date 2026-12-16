@@ -26,12 +26,27 @@ defmodule Money.Rounding do
 
   @rounding_modes [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up]
 
+  # Money's default rounding is always banker's rounding.
+  @default_rounding_mode :half_even
+
+  # The most digits an amount is rounded to: Decimal's default emax less
+  # one, so that `10` raised to the digits stays within it.
+  @maximum_digits 6143
+
   @typedoc "A rounding mode, as in `Decimal.Context`."
   @type rounding_mode :: :down | :half_up | :half_even | :ceiling | :floor | :half_down | :up
 
   @typedoc "The reason a function of this module returns an error."
   @type reason ::
-          :infinite_amount | :exponent_out_of_range | :invalid_arguments | :zero_portions
+          :infinite_amount
+          | :exponent_out_of_range
+          | :invalid_arguments
+          | :zero_portions
+          | {:invalid_digits, term()}
+          | {:invalid_currency_digits, term()}
+          | {:invalid_increment, term()}
+          | {:invalid_rounding_mode, term()}
+          | {:invalid_currency, term()}
 
   @doc """
   Rounds a decimal to a multiple of `increment` units of its last
@@ -708,5 +723,154 @@ defmodule Money.Rounding do
 
   def tie_away(:half_even, quotient) do
     rem(quotient, 2)
+  end
+
+  @doc false
+  # The digits, the increment and the rounding mode to round with, from
+  # a currency and the `:currency_digits` and `:rounding_mode` options.
+  # Any term is accepted for either argument: what cannot be used is an
+  # error, never an exception.
+  @spec rounding_terms(term(), term()) ::
+          {:ok, {non_neg_integer(), pos_integer(), rounding_mode()}} | {:error, reason()}
+  def rounding_terms(currency, options) do
+    choice = option(options, :currency_digits, :iso)
+
+    with {:ok, digits} <- currency_digits(currency, choice),
+         {:ok, increment} <- currency_increment(currency, choice) do
+      rounding_mode = option(options, :rounding_mode, @default_rounding_mode)
+
+      if rounding_mode in @rounding_modes do
+        {:ok, {digits, increment, rounding_mode}}
+      else
+        {:error, {:invalid_rounding_mode, rounding_mode}}
+      end
+    end
+  end
+
+  @doc false
+  # The value of the first `key` in a keyword list, or `default`. Unlike
+  # `Keyword.get/3` it accepts any term, and anything that is not a
+  # keyword entry is skipped.
+  @spec option(term(), atom(), term()) :: term()
+  def option([{key, value} | _rest], key, _default) do
+    value
+  end
+
+  def option([_entry | rest], key, default) do
+    option(rest, key, default)
+  end
+
+  def option(_options, _key, default) do
+    default
+  end
+
+  @doc false
+  # The digits that a `:currency_digits` choice selects for a currency:
+  # `:iso` (or `nil`, the default) the ISO 4217 digits, falling back to
+  # the currency's digits where ISO defines none, `:accounting` the
+  # currency's digits, `:cash` its cash digits, or an integer from `0` to
+  # `6143`. A currency's own digits are checked the same way.
+  @spec currency_digits(term(), term()) :: {:ok, non_neg_integer()} | {:error, reason()}
+  def currency_digits(%Localize.Currency{iso_digits: nil, digits: digits}, choice)
+      when choice in [:iso, nil] do
+    checked_digits(digits)
+  end
+
+  def currency_digits(%Localize.Currency{iso_digits: digits}, choice) when choice in [:iso, nil] do
+    checked_digits(digits)
+  end
+
+  def currency_digits(%Localize.Currency{digits: digits}, :accounting) do
+    checked_digits(digits)
+  end
+
+  def currency_digits(%Localize.Currency{cash_digits: digits}, :cash) do
+    checked_digits(digits)
+  end
+
+  def currency_digits(%Localize.Currency{}, choice) do
+    chosen_digits(choice)
+  end
+
+  def currency_digits(currency, _choice) do
+    {:error, {:invalid_currency, currency}}
+  end
+
+  defp checked_digits(digits)
+       when is_integer(digits) and digits >= 0 and digits <= @maximum_digits do
+    {:ok, digits}
+  end
+
+  defp checked_digits(digits) do
+    {:error, {:invalid_currency_digits, digits}}
+  end
+
+  defp chosen_digits(digits)
+       when is_integer(digits) and digits >= 0 and digits <= @maximum_digits do
+    {:ok, digits}
+  end
+
+  defp chosen_digits(choice) do
+    {:error, {:invalid_digits, choice}}
+  end
+
+  @doc false
+  # The increment a currency rounds to, in units of its last digit: its
+  # cash rounding for `:cash` and its rounding otherwise. A currency
+  # defined with `Money.Currency.new/2` and no `:cash_round_nearest` or
+  # `:round_nearest` has a `nil` increment, and one with neither has `0`:
+  # both round to the last digit.
+  @spec currency_increment(term(), term()) :: {:ok, pos_integer()} | {:error, reason()}
+  def currency_increment(%Localize.Currency{cash_rounding: increment}, :cash) do
+    checked_increment(increment)
+  end
+
+  def currency_increment(%Localize.Currency{rounding: increment}, _choice) do
+    checked_increment(increment)
+  end
+
+  def currency_increment(currency, _choice) do
+    {:error, {:invalid_currency, currency}}
+  end
+
+  defp checked_increment(increment) when increment in [0, nil] do
+    {:ok, 1}
+  end
+
+  defp checked_increment(increment) when is_integer(increment) and increment > 0 do
+    {:ok, increment}
+  end
+
+  defp checked_increment(increment) do
+    {:error, {:invalid_increment, increment}}
+  end
+
+  @doc false
+  # Whether a currency has the shape `rounding_terms/2` relies on: digits,
+  # cash digits and ISO digits (which may be `nil`) from `0` to `6143`,
+  # and a rounding and a cash rounding that are `nil` or a non-negative
+  # integer. Every CLDR currency has it.
+  @spec currency_shaped?(term()) :: boolean()
+  def currency_shaped?(%Localize.Currency{
+        digits: digits,
+        cash_digits: cash_digits,
+        iso_digits: iso_digits,
+        rounding: rounding,
+        cash_rounding: cash_rounding
+      }) do
+    digits?(digits) and digits?(cash_digits) and (is_nil(iso_digits) or digits?(iso_digits)) and
+      increment?(rounding) and increment?(cash_rounding)
+  end
+
+  def currency_shaped?(_currency) do
+    false
+  end
+
+  defp digits?(digits) do
+    is_integer(digits) and digits >= 0 and digits <= @maximum_digits
+  end
+
+  defp increment?(increment) do
+    is_nil(increment) or (is_integer(increment) and increment >= 0)
   end
 end

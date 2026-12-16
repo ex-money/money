@@ -32,6 +32,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.to_integer_exp/2`, through the new `Money.Rounding.integer_exp_decimal/4`, and `Money.normalize/1` keep every digit of an amount wider than 34 digits and no longer follow the caller's `Decimal.Context` (USD 10^40 + 0.125 lost its 12 cents). `Money.to_integer_exp/2` returns an error for a NaN amount and a value that is not a money, where it raised.
 
+* `Money.round/2`, `split/3`, `spread/3`, `to_integer_exp/2` and `from_integer/3` return `Money.InvalidCurrencyError` for a custom currency with invalid digits, where `round/2` blamed the amount and `from_integer/3` built a wrong amount. Options are resolved by the new `Money.Rounding.rounding_terms/2`.
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

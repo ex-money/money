@@ -206,6 +206,21 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  # R1 over options: usable rounding terms, or an error that names its
+  # reason.
+  def terms_or_reason?({:ok, {digits, increment, mode}}) do
+    is_integer(digits) and digits >= 0 and digits <= 6143 and is_integer(increment) and
+      increment > 0 and mode?(mode)
+  end
+
+  def terms_or_reason?({:error, {reason, _value}}) when is_atom(reason) do
+    true
+  end
+
+  def terms_or_reason?(_result) do
+    false
+  end
+
   # R1: a finite decimal, as `round_decimal/4` reads one.
   def finite?(%Decimal{sign: sign, coef: coef, exp: exp}) do
     sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp)
@@ -787,6 +802,31 @@ defmodule Money.RoundingLawsTest do
           rename_i name
           simp at hv
           simp [hv]
+      """
+
+    # R1 over options: whatever the currency and the options, the
+    # rounding terms are usable ones or an error, never an exception.
+    law rounding_terms_total(currency, options),
+      ensures: terms_or_reason?(Rounding.rounding_terms(currency, options)),
+      proof: ~LEAN"""
+      obtain ⟨choice, chosen⟩ := option_ok options (.atom "currency_digits") (.atom "iso")
+      obtain ⟨mode, moded⟩ := option_ok options (.atom "rounding_mode") (.atom "half_even")
+      rcases currency_digits_out currency choice with ⟨n, low, high, digits⟩ | ⟨a, v, digits⟩
+      · rcases currency_increment_out currency choice with ⟨i, positive, increment⟩ | ⟨a, v, increment⟩
+        · by_cases known : mode = .atom "down" ∨ mode = .atom "half_up" ∨
+              mode = .atom "half_even" ∨ mode = .atom "ceiling" ∨ mode = .atom "floor" ∨
+              mode = .atom "half_down" ∨ mode = .atom "up"
+          · rcases known with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+              simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, moded,
+                digits, increment, «terms_or_reason?/1», «mode?/1», low, high, positive]
+          · simp only [not_or] at known
+            obtain ⟨k1, k2, k3, k4, k5, k6, k7⟩ := known
+            simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, moded,
+              digits, increment, «terms_or_reason?/1», k1, k2, k3, k4, k5, k6, k7]
+        · simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, digits,
+            increment, «terms_or_reason?/1»]
+      · simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, digits,
+          «terms_or_reason?/1»]
       """
 
     law round_decimal_chooses_neighbour(sign, coef, exp, digits, increment, mode),
