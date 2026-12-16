@@ -148,6 +148,88 @@ defmodule Money.Rounding do
     end
   end
 
+  @doc """
+  Keeps the integer part of a decimal, truncated towards zero, and sets
+  its fraction to `fraction` units of `10^-digits`.
+
+  ### Arguments
+
+  * `amount` is a finite `t:Decimal.t/0` with an exponent from -6176 to
+    6144.
+
+  * `digits` is the number of fraction digits of the result, a
+    non-negative integer.
+
+  * `fraction` is an integer from `0` to `10^digits - 1`.
+
+  ### Returns
+
+  * `{:ok, decimal}` with the amount's sign and exponent `-digits`, or
+
+  * `{:error, :invalid_fraction}` for a fraction outside that range, or
+
+  * `{:error, :exponent_out_of_range}` for an exponent outside -6176 to
+    6144, or
+
+  * `{:error, :invalid_arguments}` for an amount that is not finite or
+    digits that are not a non-negative integer.
+
+  ### Examples
+
+      iex> Money.Rounding.put_fraction_decimal(Decimal.new("-2.49"), 2, 99)
+      {:ok, Decimal.new("-2.99")}
+
+      iex> Money.Rounding.put_fraction_decimal(Decimal.new("2.4"), 3, 50)
+      {:ok, Decimal.new("2.050")}
+
+  """
+  @spec put_fraction_decimal(Decimal.t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, Decimal.t()} | {:error, reason() | :invalid_fraction}
+  def put_fraction_decimal(amount, digits, fraction) when is_integer(digits) and digits >= 0 do
+    scale = Integer.pow(10, digits)
+
+    if is_integer(fraction) and fraction >= 0 and fraction < scale do
+      put_fraction_whole(whole_part(amount), scale, digits, fraction)
+    else
+      {:error, :invalid_fraction}
+    end
+  end
+
+  def put_fraction_decimal(_amount, _digits, _fraction) do
+    {:error, :invalid_arguments}
+  end
+
+  defp put_fraction_whole({:ok, sign, whole}, scale, digits, fraction) do
+    {:ok, %Decimal{sign: sign, coef: whole * scale + fraction, exp: -digits}}
+  end
+
+  defp put_fraction_whole(error, _scale, _digits, _fraction) do
+    error
+  end
+
+  # The magnitude of a decimal's integer part, truncated towards zero,
+  # with its sign.
+  defp whole_part(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+              exp >= 0 and exp <= @maximum_exponent do
+    {:ok, sign, coef * Integer.pow(10, exp)}
+  end
+
+  defp whole_part(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+              exp < 0 and exp >= @minimum_exponent do
+    {:ok, sign, Kernel.div(coef, Integer.pow(10, -exp))}
+  end
+
+  defp whole_part(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) do
+    {:error, :exponent_out_of_range}
+  end
+
+  defp whole_part(_amount) do
+    {:error, :invalid_arguments}
+  end
+
   # The rounded amount without the trailing zeros of its coefficient,
   # but never past the amount's exponent, beyond which they cannot
   # change the remainder's exponent. A zero has exponent 0, as

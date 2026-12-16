@@ -2940,6 +2940,8 @@ defmodule Money do
     is infinite or its exponent is above `6144`, or `money` is not a
     `t:Money.t/0`.
 
+  The arithmetic is `Money.Rounding.put_fraction_decimal/3`.
+
   ### Examples
 
       iex> Money.put_fraction Money.new(:USD, "2.49"), 99
@@ -2966,10 +2968,22 @@ defmodule Money do
   end
 
   def put_fraction(%Money{currency: code, amount: %Decimal{} = amount} = money, fraction) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code),
-         {:ok, scale} <- fraction_scale(currency.digits, fraction, code),
-         {:ok, whole} <- integer_part(amount) do
-      %{money | amount: Decimal.new(amount.sign, whole * scale + fraction, -currency.digits)}
+    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
+      digits = currency.digits
+
+      case Money.Rounding.put_fraction_decimal(within_range(amount), digits, fraction) do
+        {:ok, decimal} ->
+          %{money | amount: decimal}
+
+        {:error, :invalid_fraction} ->
+          {:error,
+           {Money.InvalidAmountError,
+            "A fraction of #{inspect(fraction)} is invalid for currency #{inspect(code)}, " <>
+              "which has #{inspect(digits)} digits"}}
+
+        {:error, _reason} ->
+          {:error, {Money.InvalidAmountError, "Cannot set the fraction of #{inspect(amount)}"}}
+      end
     end
   end
 
@@ -2977,41 +2991,27 @@ defmodule Money do
     {:error, {Money.Invalid, "Cannot set the fraction of #{inspect(other)}"}}
   end
 
-  # A fraction is an integer from 0 to one less than 10 to the power of
-  # the currency's digits, so `99` for `:USD` and `999` for `:KWD`.
-  defp fraction_scale(digits, fraction, code) do
-    scale = Integer.pow(10, digits)
+  # An amount with an exponent below -6176 has the integer part it has
+  # at exponent -6176 with its coefficient truncated, so it is scaled
+  # there first. An amount below one is scaled to zero, so `10` is never
+  # raised to a huge power.
+  defp within_range(%Decimal{sign: sign, coef: coef, exp: exp})
+       when is_integer(coef) and coef >= 0 and is_integer(exp) and exp < @minimum_exponent do
+    shift = @minimum_exponent - exp
 
-    if is_integer(fraction) and fraction in 0..(scale - 1)//1 do
-      {:ok, scale}
+    if shift > byte_size(Integer.to_string(coef)) do
+      %Decimal{sign: sign, coef: 0, exp: @minimum_exponent}
     else
-      {:error,
-       {Money.InvalidAmountError,
-        "A fraction of #{inspect(fraction)} is invalid for currency #{inspect(code)}, " <>
-          "which has #{digits} digits"}}
+      %Decimal{
+        sign: sign,
+        coef: Kernel.div(coef, Integer.pow(10, shift)),
+        exp: @minimum_exponent
+      }
     end
   end
 
-  # The magnitude of the amount's integer part, truncated towards zero. An
-  # amount with more fraction digits than its coefficient has digits is
-  # below one, so `10` is never raised to a huge power.
-  defp integer_part(%Decimal{sign: sign, coef: coef, exp: exp})
-       when sign in [1, -1] and is_integer(coef) and coef >= 0 and
-              exp in 0..@maximum_exponent do
-    {:ok, coef * Integer.pow(10, exp)}
-  end
-
-  defp integer_part(%Decimal{sign: sign, coef: coef, exp: exp})
-       when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp < 0 do
-    if -exp > byte_size(Integer.to_string(coef)) do
-      {:ok, 0}
-    else
-      {:ok, Kernel.div(coef, Integer.pow(10, -exp))}
-    end
-  end
-
-  defp integer_part(amount) do
-    {:error, {Money.InvalidAmountError, "Cannot set the fraction of #{inspect(amount)}"}}
+  defp within_range(amount) do
+    amount
   end
 
   @doc """

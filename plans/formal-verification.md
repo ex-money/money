@@ -159,7 +159,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **Arithmetic** — over `Money.Arithmetic`, which reads no process state. A1: `add/2`, `sub/2` and `mult/2` are exact (the result's value is the exact sum, difference or product of the operands' values); A2: two currencies always give `{:error, …}`; A3: `div/2`'s quotient is within half a unit in its 34th digit of the exact quotient.
 
-* **`put_fraction/2`** — rewritten for 6.4.1 in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), so P1 is now provable: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
+* **`put_fraction/2`** — rewritten for 6.4.1 in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), so P1 is now provable: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`. Proven 2026-12-16.
 
 ## Limits that bite Money
 
@@ -199,9 +199,9 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
 
-* [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
-
 ### Done
+
+* [x] **Prove P1 for `put_fraction/2`** — `put_fraction_decimal_keeps_whole/5` over the new `Money.Rounding.put_fraction_decimal/3`: the result keeps the sign, has exponent `-d`, its remainder by `10^d` is the fraction and its quotient is the largest whole number no greater than the amount's magnitude. `Money.put_fraction/2` scales an exponent below -6176 to -6176 first (exact), so the core only sees exponents in range. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove E1 and E2** — `integer_exp_decimal_reconstructs/6` (the integer in units of `10^-d` and the remainder add up to the amount exactly) and `integer_exp_decimal_round_trips/4` (a multiple of the increment, built as `from_integer/3` builds it, comes back unchanged with a zero remainder), with `Money.Arithmetic.sub/2` proven exact for finite operands in range. 2026-12-16, branch `formal-verification`.
 

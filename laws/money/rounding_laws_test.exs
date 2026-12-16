@@ -8,7 +8,8 @@ defmodule Money.RoundingLawsTest do
   # plans/formal-verification.md; for `split_decimal/5`, the core of
   # `Money.split/3`: S1 to S4; for `spread_decimal/5`, the core of
   # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
-  # `Money.to_integer_exp/2`: E1 and E2. The lemmas they use are in
+  # `Money.to_integer_exp/2`: E1 and E2; and for `put_fraction_decimal/3`,
+  # the core of `Money.put_fraction/2`: P1. The lemmas they use are in
   # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
   # `SpreadingLemmas.lean` and `IntegerLemmas.lean`.
 
@@ -388,6 +389,32 @@ defmodule Money.RoundingLawsTest do
   end
 
   def round_trips?(_result, _integer) do
+    false
+  end
+
+  # P1: the result keeps the amount's sign and has exponent -digits; its
+  # remainder by 10^digits is the fraction, and its quotient is the
+  # amount's integer part: the largest whole number no greater than the
+  # amount's magnitude, compared at the smaller of its exponent and 0.
+  def fraction_put?(
+        {:ok, %Decimal{sign: sign, coef: kept, exp: kept_exp}},
+        sign,
+        coef,
+        exp,
+        digits,
+        fraction
+      )
+      when is_integer(kept) and is_integer(kept_exp) do
+    scale = Integer.pow(10, digits)
+    whole = div(kept, scale)
+    lowest = min(exp, 0)
+
+    kept_exp == -digits and rem(kept, scale) == fraction and
+      value_at(1, whole, 0, lowest) <= value_at(1, coef, exp, lowest) and
+      value_at(1, coef, exp, lowest) < value_at(1, whole + 1, 0, lowest)
+  end
+
+  def fraction_put?(_result, _sign, _coef, _exp, _digits, _fraction) do
     false
   end
 
@@ -1028,6 +1055,56 @@ defmodule Money.RoundingLawsTest do
       rw [zero, whole] at result
       simp [«integer_exp_decimal_round_trips:ensures/4», integer_decimal_eval, result,
         «round_trips?/2», decimal_keys_coef]
+      """
+
+    # P1: `put_fraction_decimal/3`, the core of `Money.put_fraction/2`,
+    # keeps the amount's sign and integer part and sets its fraction.
+    law put_fraction_decimal_keeps_whole(sign, coef, exp, digits, fraction),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(digits) and digits >= 0 and
+          is_integer(fraction) and fraction >= 0 and fraction < Integer.pow(10, digits),
+      ensures:
+        fraction_put?(
+          Rounding.put_fraction_decimal(decimal(sign, coef, exp), digits, fraction),
+          sign,
+          coef,
+          exp,
+          digits,
+          fraction
+        ),
+      proof: ~LEAN"""
+      simp only [«put_fraction_decimal_keeps_whole:requires/5», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, el⟩, eh⟩, di⟩, dn⟩, fi⟩, fn⟩, small⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨f, rfl⟩ := integer_of fi
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have digits := ge_of dn
+      have positive := ge_of fn
+      have power := pow_ten d digits
+      have fits : f < 10 ^ d.toNat := by
+        simpa [power] using small
+      have nonneg := ge_of cn
+      have put := put_fraction_eval s c e d f sign_one nonneg (ge_of el) (le_of eh) digits positive
+        fits
+      obtain ⟨quotient, remainder⟩ := split_scaled (wholeOf c e) f (10 ^ d.toNat) positive fits
+      have kept : 0 ≤ wholeOf c e * 10 ^ d.toNat + f :=
+        Int.add_nonneg (Int.mul_nonneg (whole_nonneg c e nonneg)
+          (Int.le_of_lt (Int.pow_pos (by omega)))) positive
+      have scale : (10 : Int) ^ d.toNat ≠ 0 := Int.ne_of_gt (Int.pow_pos (by omega))
+      have divided := Erlang.erlang.«div/2_nonneg» _ _ kept scale
+      have remaindered := Erlang.erlang.«rem/2_nonneg» _ _ kept scale
+      have below := value_at_eval 1 (wholeOf c e) 0 (min e 0) (by omega)
+      have amount := value_at_eval 1 c e (min e 0) (by omega)
+      have above := value_at_eval 1 (wholeOf c e + 1) 0 (min e 0) (by omega)
+      have bounds := whole_bounds c e
+      simp [«put_fraction_decimal_keeps_whole:ensures/5», decimal_eval, put,
+        «fraction_put?/6», decimal_keys_all, power, divided, remaindered, quotient, remainder,
+        below, amount, above, bounds, Erlang.erlang.«and/2»]
       """
   end
 end

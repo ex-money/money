@@ -16,7 +16,7 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.div/2` returns `{:error, {exception, message}}` where it raised: for a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a quotient whose exponent is out of range.
 
-* `Money.put_fraction/2` keeps the integer part and sign and uses the currency's digits, so USD 2.51 with 99 is 2.99 (was 3.99), USD 1.99 with 0 is 1.00 (was 2.0) and KWD 2.4 with 50 is 2.050 (was 2.95). It returns an error for a fraction outside 0 to `10^digits - 1`, an infinite amount or a value that is not a money.
+* `Money.put_fraction/2` keeps the integer part and sign and uses the currency's digits through the new `Money.Rounding.put_fraction_decimal/3`, so USD 2.51 with 99 is 2.99 (was 3.99), USD 1.99 with 0 is 1.00 (was 2.0) and KWD 2.4 with 50 is 2.050 (was 2.95). It returns an error for a fraction outside 0 to `10^digits - 1`, an infinite amount or a value that is not a money.
 
 * `Money.add/2`, `Money.sub/2` and `Money.mult/2` return `{:error, {exception, message}}` where they raised: for a value that is not a money, an amount that is not a `Decimal`, an operation Decimal refuses (±Infinity less ±Infinity) and a result whose exponent is out of range.
 
