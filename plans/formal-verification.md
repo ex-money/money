@@ -69,6 +69,10 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 * **Portions are not validated** — 0, a negative count or `[]` raise `RuntimeError` ("Amount to spread must be Money.t()") or `FunctionClauseError`; portions summing to zero (`[0, 0]`, `[1, -1]`) and non-numeric portions raise `ArithmeticError`; a number after a money raises; an amount that is not a money raises `RuntimeError`; and `spread([], …)` returns `[]`. Fixed for 6.4.1 (Kip, 2026-12-15): each returns `{:error, …}`; negative portions that do not sum to zero are still accepted, and `spread([], …)` still returns `[]`, as its test documents.
 
+* **Cash shares do not add up, and wide amounts spread unevenly** — `spread/3` rounded the amount to the currency's digits but each share with the caller's options, so with `currency_digits: :cash` the last share was rounded again and the shares missed the total (`:DKK` 1.01 in two cash halves gave 0.50 + 0.50). Integer and float portions went through float division in `prop_remaining/2`, so USD 1E40 in thirds gave shares 1E24 apart, and monies through a 34-digit quotient. Fixed for 6.4.1 (2026-12-16): `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes every share with integers, exactly; floats are read as their shortest decimals. A digital token's shares are quotients to 34 digits.
+
+* **`to_integer_exp/2` loses digits beyond 34** — `Money.to_integer_exp(USD 100000465116279069767441860465116.28)` returns the coefficient `…630` and a remainder of -0.02. Found while testing the `spread/3` fix (2026-12-16); not fixed.
+
 ### Arithmetic
 
 * **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Decided and fixed for 6.4.1 (Kip, 2026-12-15): `Money.Arithmetic` adds, subtracts and multiplies finite amounts exactly with integers and divides to 34 digits with banker's rounding, whatever the caller's context; an exponent outside -6176 to 6144 is an error, not an Infinity money. `Money.to_currency/3` multiplies by the target rate and divides by the source rate, so a conversion rounds once.
@@ -141,7 +145,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **S4, totality** — for `n ≥ 1` and every currency meeting the invariant, `split/3` returns a pair; `n = 0` and an unknown currency return `{:error, …}` rather than raise. Both hold since 6.4.1, up to the Decimal limits under R1.
 
-* **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. A stretch goal: numeric portions go through float division in `prop_remaining/2`, so the law would cover money and integer portions only.
+* **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. Since 6.4.1 every kind of portions is read as decimals and spread with integers by `Money.Rounding.spread_decimal/5`, so the law covers them all.
 
 ### Cost and code changes
 
@@ -193,13 +197,17 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
-* [ ] **Prove S5 for `spread/3`** — after checking `spread/3` for the 34-digit quotient defect fixed in `split/3`, and if the law is cheap.
+* [ ] **Prove S5 over `spread_decimal/5`** — one share per portion, each a multiple of the unit with exponent `-digits`, adding up exactly to the rounded amount; errors for zero-sum and out-of-range portions.
+
+* [ ] **Fix `to_integer_exp/2` beyond 34 digits** — it scales the amount through the Decimal context; see "Defects found while surveying".
 
 * [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
 
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Spread exactly in `spread/3`** — `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes the shares with integers, so cash shares add up and wide amounts and number portions spread evenly. 2026-12-16, branch `formal-verification`, for 6.4.1.
 
 * [x] **Prove S1 to S4 over `split_decimal/5`** — in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SplittingLemmas.lean`: `split_decimal_conserves/7` (S1), `split_decimal_shaped/7` (S2) and `split_decimal_bounded/7` (S3) for every finite amount with exponent -6176 to 6144, parts, digits, increment and mode, which also gives S4's `{:ok, {share, remainder}}`; `split_decimal_refuses_exponents/7` and `split_decimal_refuses_parts/7` the S4 errors. `split_decimal_eval` shows the share is always the truncated quotient. 2026-12-16, branch `formal-verification`.
 

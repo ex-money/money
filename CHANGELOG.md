@@ -28,6 +28,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.spread/3` returns `{:error, {exception, message}}` where it raised: for a count of portions below one, an empty list, portions that sum to zero, a mix of numbers and monies or monies in more than one currency, and an amount that is not a money.
 
+* `Money.spread/3` computes every share exactly through the new `Money.Rounding.spread_decimal/5` and rounds the amount with the caller's options, so cash shares add up to the total (`:DKK` 1.01 in cash halves were 0.50 + 0.50 against a total of 1.01) and integer and float portions no longer go through floats (USD 1E40 in thirds was off by 1E24).
+
 ## Money v6.4.0
 
 This is the changelog for Money v6.4.0 released on December 7th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

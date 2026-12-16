@@ -2537,30 +2537,40 @@ defmodule Money do
   with the amount spread as evenly as the currency's smallest unit allows.
   The result is derived as follows:
 
-  1. Round the amount to the currency's default precision.
+  1. Round the amount as `Money.round/2` does with the same options.
 
   2. Calculate partial sums of the given portions.
 
-  3. Starting with the last portion, calculate the expected remaining amount then
-     subtract and round that portion's value from the current remaining amount.
+  3. Starting with the last portion, calculate what the portions before it
+     should receive, then subtract that from the amount still to spread and
+     round the difference, as `Money.round/2` does, to give the portion's
+     share. The first portion receives what is left.
 
-  For example, with `[2, 1]` as portions and `$1` to spread, we calculate that 2/3 of the amount
-  should remain after `1` receives its portion, so we subtract the unrounded Money amount of
-  `0.666666`, and we round the share to `$0.33`.  Then `$1.00 - 0.33` is the new remaining amount.
-  This approach avoids numerical instability by using the expected remaining amount,
-  rather than summing up values as they are doled out.
+  For example, with `[2, 1]` as portions and `$1` to spread, 2/3 of the amount
+  should remain after `1` receives its portion, so its share is `$1.00 - 0.6666…`
+  rounded, `$0.33`, and `$1.00 - 0.33` is left for `2`. This approach avoids
+  numerical instability by using the expected remaining amount, rather than
+  summing up values as they are doled out.
+
+  Everything is computed exactly, with integers, so an amount or a portion of
+  any width is spread as evenly as one of a few digits. Number portions are
+  read as decimals: a float as its shortest decimal form, so `0.1` is one
+  tenth. A digital token is not rounded: its shares are the quotients to 34
+  significant digits, and the first share takes what is left.
 
   ### Returns
 
-  * a list of `t:Money.t/0` whose sum equals the original amount, or
+  * a list of `t:Money.t/0` whose sum equals the amount rounded as
+    `Money.round/2` rounds it with the same options, or
 
   * `{:error, {exception, message}}` if `amount` is not a
     `t:Money.t/0`, the portions are invalid (a count below one, an
     empty list, a mix of numbers and monies, monies in more than one
-    currency, or portions that sum to zero), the money cannot be
-    rounded (its currency cannot be resolved or its amount is
-    infinite), an option is invalid for `Money.round/2`, or an
-    exponent of a share is outside -6176 to 6144.
+    currency, portions that are not finite, or portions that sum to
+    zero), the money cannot be rounded (its currency cannot be
+    resolved or its amount is infinite), an option is invalid for
+    `Money.round/2`, or an exponent of the amount or a portion is
+    outside -6176 to 6144.
 
   ### Examples
 
@@ -2573,6 +2583,9 @@ defmodule Money do
       iex> Money.spread(Money.new(:usd, 2), 3)
       [Money.new(:USD, "0.67"), Money.new(:USD, "0.66"), Money.new(:USD, "0.67")]
 
+      iex> Money.spread(Money.new(:dkk, "1.01"), 2, currency_digits: :cash)
+      [Money.new(:DKK, "0.50"), Money.new(:DKK, "0.50")]
+
   """
   @spec spread(Money.t(), [Money.t(), ...] | [number(), ...] | pos_integer(), Keyword.t()) ::
           list(Money.t()) | {:error, {module(), String.t()}}
@@ -2583,15 +2596,11 @@ defmodule Money do
     spread(amount, List.duplicate(1, portions), options)
   end
 
-  def spread(%Money{} = amount, [h | _] = portions, options) do
-    # `round/2` returns an error tuple when the money's currency cannot be
-    # resolved (for example a runtime-registered custom currency that is no
-    # longer in the store). Propagate it rather than crashing in the
-    # arithmetic below.
-    with %Money{} = rounded <- round(amount),
-         {:ok, {shares, _remaining, _total}} <-
-           recurse_spread(portions, spread_zero(h), rounded, options) do
-      shares
+  def spread(%Money{} = amount, [_ | _] = portions, options) do
+    if Keyword.keyword?(options) do
+      spread_money(amount, portions, options)
+    else
+      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
     end
   end
 
@@ -2607,70 +2616,123 @@ defmodule Money do
     {:error, {Money.Invalid, "Cannot spread #{inspect(other)}"}}
   end
 
-  # Returns `{:ok, {shares, remaining, total}}`, or the first error that
-  # rounding a share (invalid options) or the arithmetic (a trap in the
-  # caller's `Decimal.Context`) gives.
-  defp recurse_spread([], total, amount, _options) do
-    {:ok, {[], amount, total}}
-  end
-
-  defp recurse_spread([head | tail], curr_sum, amount, options) do
-    with {:ok, partial_sum} <- spread_sum(head, curr_sum),
-         {:ok, {shares, remaining, total}} <- recurse_spread(tail, partial_sum, amount, options),
-         {:ok, share, now_remaining} <- spread_share(curr_sum, total, amount, remaining, options) do
-      {:ok, {[share | shares], now_remaining, total}}
+  # Digital tokens are not rounded. `Money.Rounding.spread_decimal/5`
+  # rounds the amount and every share once, exactly, and its errors are
+  # turned into messages.
+  defp spread_money(%Money{currency: token_id} = money, portions, _options)
+       when is_digital_token(token_id) do
+    with {:ok, decimals} <- portion_decimals(portions) do
+      spread_token(money, decimals)
     end
   end
 
-  defp spread_share(curr_sum, total, amount, remaining, options) do
-    with {:ok, proportion_remaining} <- prop_remaining(curr_sum, total),
-         {:ok, unrounded_now_remaining} <- mult(amount, proportion_remaining),
-         {:ok, unrounded_share} <- sub(remaining, unrounded_now_remaining),
-         %Money{} = share <- round(unrounded_share, options),
-         {:ok, now_remaining} <- sub(remaining, share) do
-      {:ok, share, now_remaining}
+  defp spread_money(%Money{currency: code, amount: amount}, portions, options) do
+    with {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options),
+         {:ok, decimals} <- portion_decimals(portions) do
+      case Money.Rounding.spread_decimal(amount, decimals, digits, increment, rounding_mode) do
+        {:ok, shares} -> Enum.map(shares, &%Money{currency: code, amount: &1})
+        {:error, reason} -> {:error, spread_error(reason, amount, portions)}
+      end
     end
   end
 
-  defp prop_remaining(_partial_sum, %Money{amount: %Decimal{coef: 0}}) do
-    {:error, {ArgumentError, "Cannot spread money across portions that sum to zero"}}
+  # A token's shares, last portion first: what remains less the amount
+  # times the portions before it over the total, to 34 digits.
+  defp spread_token(%Money{currency: token_id, amount: amount}, decimals) do
+    case token_spread(amount, decimals) do
+      {:ok, shares} -> Enum.map(shares, &%Money{currency: token_id, amount: &1})
+      {:error, reason} -> {:error, spread_error(reason, amount, decimals)}
+    end
   end
 
-  defp prop_remaining(_partial_sum, total) when is_number(total) and total == 0 do
-    {:error, {ArgumentError, "Cannot spread money across portions that sum to zero"}}
+  defp token_spread(amount, decimals) do
+    with {:ok, lowest} <- Money.Rounding.lowest_exponent(decimals, @maximum_exponent) do
+      scaled = Money.Rounding.scale_portions(decimals, lowest)
+      {total, priors} = Money.Rounding.prior_sums(scaled, 0, [])
+      token_shares(priors, amount, total, amount, [])
+    end
   end
 
-  defp prop_remaining(%Money{} = partial_sum, total) do
-    calculate(
-      &Money.Arithmetic.div/2,
-      &Decimal.div/2,
-      to_decimal(partial_sum),
-      to_decimal(total),
-      "Cannot spread money"
-    )
+  defp token_shares(_priors, _amount, 0, _remaining, _shares) do
+    {:error, :zero_portions}
   end
 
-  defp prop_remaining(partial_sum, total) do
-    {:ok, partial_sum / total}
+  defp token_shares([], _amount, _total, _remaining, shares) do
+    {:ok, shares}
   end
 
-  # Portions are all numbers, or all monies in one currency.
-  defp spread_sum(%Money{currency: currency} = head, %Money{currency: currency} = sum) do
-    add(head, sum)
+  defp token_shares([prior | priors], amount, total, remaining, shares) do
+    with {:ok, owed} <- Money.Arithmetic.mult(amount, Decimal.new(prior)),
+         {:ok, owed} <- Money.Arithmetic.div(owed, Decimal.new(total)),
+         {:ok, share} <- Money.Arithmetic.sub(remaining, owed) do
+      token_shares(priors, amount, total, owed, [share | shares])
+    end
   end
 
-  defp spread_sum(head, sum) when is_number(head) and is_number(sum) do
-    {:ok, head + sum}
+  # Portions are all numbers, or all monies in one currency, as decimals.
+  defp portion_decimals([%Money{currency: currency} | _] = portions) do
+    portion_amounts(portions, currency, [])
   end
 
-  defp spread_sum(head, _sum) do
-    {:error,
-     {ArgumentError,
-      "Portions must all be numbers or all be monies of one currency. Found #{inspect(head)}"}}
+  defp portion_decimals(portions) do
+    portion_numbers(portions, [])
   end
 
-  defp spread_zero(%Money{} = head), do: zero(head)
-  defp spread_zero(_head), do: 0
+  defp portion_amounts([], _currency, amounts) do
+    {:ok, Enum.reverse(amounts)}
+  end
+
+  defp portion_amounts([%Money{currency: currency, amount: amount} | rest], currency, amounts) do
+    portion_amounts(rest, currency, [amount | amounts])
+  end
+
+  defp portion_amounts([other | _rest], _currency, _amounts) do
+    {:error, mixed_portions(other)}
+  end
+
+  defp portion_numbers([], numbers) do
+    {:ok, Enum.reverse(numbers)}
+  end
+
+  defp portion_numbers([number | rest], numbers) when is_integer(number) do
+    portion_numbers(rest, [Decimal.new(number) | numbers])
+  end
+
+  defp portion_numbers([number | rest], numbers) when is_float(number) do
+    portion_numbers(rest, [Decimal.from_float(number) | numbers])
+  end
+
+  defp portion_numbers([other | _rest], _numbers) do
+    {:error, mixed_portions(other)}
+  end
+
+  defp mixed_portions(portion) do
+    {ArgumentError,
+     "Portions must all be numbers or all be monies of one currency. Found #{inspect(portion)}"}
+  end
+
+  defp spread_error(:zero_portions, _amount, _portions) do
+    {ArgumentError, "Cannot spread money across portions that sum to zero"}
+  end
+
+  defp spread_error(:exponent_out_of_range, %Decimal{exp: exp} = amount, _portions)
+       when exp > @maximum_exponent do
+    rounding_error(:exponent_out_of_range, amount)
+  end
+
+  defp spread_error(:exponent_out_of_range, _amount, portions) do
+    {ArgumentError,
+     "Cannot spread money across #{inspect(portions)}: an exponent is outside the range " <>
+       "#{@minimum_exponent} to #{@maximum_exponent}"}
+  end
+
+  defp spread_error(:infinite_amount, amount, _portions) do
+    rounding_error(:infinite_amount, amount)
+  end
+
+  defp spread_error(_reason, amount, portions) do
+    {ArgumentError, "Cannot spread #{inspect(amount)} across #{inspect(portions)}"}
+  end
 
   @doc """
   Round a `Money` value into the acceptable range for the requested currency.

@@ -68,4 +68,72 @@ defmodule MoneySpreadIntegerTest do
                Money.spread(Money.new(:USD, 10), portions)
     end
   end
+
+  test "Money.spread/3 rounds the amount with the options, so cash shares add up to it" do
+    assert Money.spread(Money.new(:DKK, "1.01"), 2, currency_digits: :cash) ==
+             [Money.new(:DKK, "0.50"), Money.new(:DKK, "0.50")]
+
+    assert Money.spread(Money.new(:DKK, "1.30"), 3, currency_digits: :cash) ==
+             [Money.new(:DKK, "0.50"), Money.new(:DKK, "0.50"), Money.new(:DKK, "0.50")]
+
+    assert Money.spread(Money.new(:USD, "1.005"), 2, rounding_mode: :up) ==
+             [Money.new(:USD, "0.50"), Money.new(:USD, "0.51")]
+  end
+
+  property "Money.spread/3 spreads an amount of any width evenly across equal portions" do
+    check all(
+            digits <- integer(1..60),
+            units <- integer(1..1_000_000),
+            portions <- integer(1..50),
+            max_runs: 500
+          ) do
+      amount = Money.new(:USD, Decimal.new(1, units * Integer.pow(10, digits), -2))
+      shares = Money.spread(amount, portions)
+
+      coefficients = Enum.map(shares, fn %Money{amount: %Decimal{coef: coef, exp: -2}} -> coef end)
+
+      assert length(shares) == portions
+      assert Enum.max(coefficients) - Enum.min(coefficients) <= 1
+      assert Enum.sum(coefficients) == units * Integer.pow(10, digits)
+    end
+  end
+
+  test "Money.spread/3 reads float portions as their shortest decimals" do
+    assert Money.spread(Money.new(:USD, 1), [0.1, 0.2, 0.7]) ==
+             [Money.new(:USD, "0.10"), Money.new(:USD, "0.20"), Money.new(:USD, "0.70")]
+
+    assert Money.spread(Money.new(:USD, "1E30"), [0.5, 0.5]) ==
+             [
+               Money.new(:USD, "500000000000000000000000000000.00"),
+               Money.new(:USD, "500000000000000000000000000000.00")
+             ]
+  end
+
+  test "Money.spread/3 spreads a digital token to 34 digits, with no remainder" do
+    token = Money.new("Q9PB7XDNF", 10)
+    shares = Money.spread(token, 3)
+
+    assert Enum.map(shares, &Decimal.to_string(&1.amount)) == [
+             "3.333333333333333333333333333333333",
+             "3.333333333333333333333333333333334",
+             "3.333333333333333333333333333333333"
+           ]
+
+    assert {:error, {ArgumentError, "Cannot spread money across portions that sum to zero"}} =
+             Money.spread(token, [1, -1])
+  end
+
+  test "Money.spread/3 returns an error for portions that are not finite or out of range" do
+    money = Money.new(:USD, 10)
+    infinite = %Money{currency: :USD, amount: Decimal.new("Infinity")}
+    tiny = %Money{currency: :USD, amount: Decimal.new(1, 1, -6177)}
+
+    assert {:error, {ArgumentError, "Cannot spread " <> _}} =
+             Money.spread(money, [Money.new(:USD, 1), infinite])
+
+    assert {:error, {ArgumentError, "Cannot spread money across " <> message}} =
+             Money.spread(money, [Money.new(:USD, 1), tiny])
+
+    assert message =~ "an exponent is outside the range -6176 to 6144"
+  end
 end

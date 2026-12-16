@@ -29,8 +29,8 @@ defmodule Money.Rounding do
   @typedoc "A rounding mode, as in `Decimal.Context`."
   @type rounding_mode :: :down | :half_up | :half_even | :ceiling | :floor | :half_down | :up
 
-  @typedoc "The reason `round_decimal/4` returns an error."
-  @type reason :: :infinite_amount | :exponent_out_of_range | :invalid_arguments
+  @typedoc "The reason a function of this module returns an error."
+  @type reason :: :infinite_amount | :exponent_out_of_range | :invalid_arguments | :zero_portions
 
   @doc """
   Rounds a decimal to a multiple of `increment` units of its last
@@ -250,6 +250,182 @@ defmodule Money.Rounding do
     with {:ok, share} <- round_quotient(amount, parts, digits, increment, :down) do
       {:ok, {share, remainder(amount, parts, share)}}
     end
+  end
+
+  @doc """
+  Spreads a decimal across portions in proportion to them, in shares
+  rounded to the currency's unit that add up to the rounded amount.
+
+  The amount is rounded with `round_decimal/4`. Starting with the last
+  portion, each share is what is still to spread less what the portions
+  before it should receive, rounded with the rounding mode, and the
+  first portion receives what is left. Everything is computed with
+  integers, exactly, so no quotient is ever rounded to a precision.
+
+  ### Arguments
+
+  * `amount` is a `t:Decimal.t/0`.
+
+  * `portions` is a non-empty list of finite `t:Decimal.t/0` that do
+    not sum to zero.
+
+  * `digits`, `increment` and `rounding_mode` are as for
+    `round_decimal/4`.
+
+  ### Returns
+
+  * `{:ok, shares}` with one share for each portion, in their order,
+    each a multiple of the rounding unit with exponent `-digits`, that
+    add up exactly to the amount rounded with `round_decimal/4`, or
+
+  * `{:error, reason}` for an infinite or NaN amount, an amount's
+    exponent above 6144, a portion's exponent outside -6176 to 6144,
+    portions that sum to zero (`:zero_portions`), portions that are
+    empty or not finite, or arguments outside their ranges.
+
+  ### Example
+
+      iex> portions = [Decimal.new(1), Decimal.new(1), Decimal.new(1)]
+      iex> Money.Rounding.spread_decimal(Decimal.new("2"), portions, 2, 1, :half_even)
+      {:ok, [Decimal.new("0.67"), Decimal.new("0.66"), Decimal.new("0.67")]}
+
+  """
+  @spec spread_decimal(
+          Decimal.t(),
+          [Decimal.t(), ...],
+          non_neg_integer(),
+          pos_integer(),
+          rounding_mode()
+        ) :: {:ok, [Decimal.t(), ...]} | {:error, reason()}
+  def spread_decimal(%Decimal{coef: :NaN}, _portions, _digits, _increment, _rounding_mode) do
+    {:error, :invalid_arguments}
+  end
+
+  def spread_decimal(amount, [_ | _] = portions, digits, increment, rounding_mode) do
+    with {:ok, rounded} <- round_decimal(amount, digits, increment, rounding_mode),
+         {:ok, lowest} <- lowest_exponent(portions, @maximum_exponent) do
+      {total, priors} = prior_sums(scale_portions(portions, lowest), 0, [])
+      spread_total(rounded, total, priors, digits, increment, rounding_mode)
+    end
+  end
+
+  def spread_decimal(_amount, _portions, _digits, _increment, _rounding_mode) do
+    {:error, :invalid_arguments}
+  end
+
+  defp spread_total(_rounded, 0, _priors, _digits, _increment, _rounding_mode) do
+    {:error, :zero_portions}
+  end
+
+  defp spread_total(rounded, total, priors, digits, increment, rounding_mode) do
+    units = rounded.sign * Kernel.div(rounded.coef, increment)
+    shares = spread_units(priors, units, total, units, rounding_mode, [])
+    {:ok, unit_decimals(shares, digits, increment)}
+  end
+
+  @doc false
+  # The lowest exponent of the portions, or an error when one is not a
+  # finite decimal or its exponent is outside -6176 to 6144.
+  @spec lowest_exponent([Decimal.t()], integer()) ::
+          {:ok, integer()} | {:error, :exponent_out_of_range | :invalid_arguments}
+  def lowest_exponent([], lowest) do
+    {:ok, lowest}
+  end
+
+  def lowest_exponent([%Decimal{sign: sign, coef: coef, exp: exp} | rest], lowest)
+      when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+             exp >= @minimum_exponent and exp <= @maximum_exponent do
+    lowest_exponent(rest, Kernel.min(exp, lowest))
+  end
+
+  def lowest_exponent([%Decimal{sign: sign, coef: coef, exp: exp} | _rest], _lowest)
+      when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) do
+    {:error, :exponent_out_of_range}
+  end
+
+  def lowest_exponent(_portions, _lowest) do
+    {:error, :invalid_arguments}
+  end
+
+  @doc false
+  # Each portion as a signed integer in units of `10 ^ lowest`.
+  @spec scale_portions([Decimal.t()], integer()) :: [integer()]
+  def scale_portions([%Decimal{sign: sign, coef: coef, exp: exp} | rest], lowest) do
+    [sign * coef * Integer.pow(10, exp - lowest) | scale_portions(rest, lowest)]
+  end
+
+  def scale_portions(_portions, _lowest) do
+    []
+  end
+
+  @doc false
+  # The sum of the portions, and the sum of the portions before each
+  # one, last portion first.
+  @spec prior_sums([integer()], integer(), [integer()]) :: {integer(), [integer()]}
+  def prior_sums([], sum, priors) do
+    {sum, priors}
+  end
+
+  def prior_sums([portion | rest], sum, priors) do
+    prior_sums(rest, sum + portion, [sum | priors])
+  end
+
+  @doc false
+  # The shares in units, first portion first, given the sums before
+  # each portion, last portion first. Each share is what remains less
+  # the units the portions before it should receive, rounded.
+  @spec spread_units([integer()], integer(), integer(), integer(), rounding_mode(), [integer()]) ::
+          [integer()]
+  def spread_units([], _units, _total, _remaining, _rounding_mode, shares) do
+    shares
+  end
+
+  def spread_units([prior | priors], units, total, remaining, rounding_mode, shares) do
+    share = round_ratio(remaining * total - units * prior, total, rounding_mode)
+    spread_units(priors, units, total, remaining - share, rounding_mode, [share | shares])
+  end
+
+  @doc false
+  # `numerator / denominator` rounded to an integer with the mode. The
+  # denominator is not zero.
+  @spec round_ratio(integer(), integer(), rounding_mode()) :: integer()
+  def round_ratio(numerator, denominator, rounding_mode) when denominator < 0 do
+    round_ratio(-numerator, -denominator, rounding_mode)
+  end
+
+  def round_ratio(numerator, denominator, rounding_mode) do
+    sign =
+      if numerator < 0 do
+        -1
+      else
+        1
+      end
+
+    magnitude = sign * numerator
+    quotient = Kernel.div(magnitude, denominator)
+    twice = 2 * Kernel.rem(magnitude, denominator)
+    sign * (quotient + increments_away(rounding_mode, sign, quotient, twice, denominator))
+  end
+
+  @doc false
+  # Shares in units as decimals with exponent `-digits`.
+  @spec unit_decimals([integer()], non_neg_integer(), pos_integer()) :: [Decimal.t()]
+  def unit_decimals([share | shares], digits, increment) when share < 0 do
+    [
+      %Decimal{sign: -1, coef: -share * increment, exp: -digits}
+      | unit_decimals(shares, digits, increment)
+    ]
+  end
+
+  def unit_decimals([share | shares], digits, increment) do
+    [
+      %Decimal{sign: 1, coef: share * increment, exp: -digits}
+      | unit_decimals(shares, digits, increment)
+    ]
+  end
+
+  def unit_decimals([], _digits, _increment) do
+    []
   end
 
   @doc false
