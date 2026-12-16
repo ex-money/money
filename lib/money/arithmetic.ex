@@ -154,12 +154,15 @@ defmodule Money.Arithmetic do
 
   """
   @spec div(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
-  def div(%Decimal{} = dividend, %Decimal{} = divisor) do
+  def div(
+        %Decimal{sign: dividend_sign, coef: dividend_coef, exp: dividend_exp} = dividend,
+        %Decimal{sign: divisor_sign, coef: divisor_coef, exp: divisor_exp} = divisor
+      ) do
     with :ok <- check_operand(dividend),
          :ok <- check_operand(divisor),
          :ok <- check_divisor(divisor) do
-      sign = dividend.sign * divisor.sign
-      quotient(sign, dividend.coef, divisor.coef, dividend.exp - divisor.exp)
+      sign = dividend_sign * divisor_sign
+      quotient(sign, dividend_coef, divisor_coef, dividend_exp - divisor_exp)
     end
   end
 
@@ -296,16 +299,20 @@ defmodule Money.Arithmetic do
     rem(kept, 2)
   end
 
-  defp trailing_zeros(integer, count) when integer > 0 and rem(integer, 10) == 0 do
+  @doc false
+  # The number of trailing zeros of a non-negative integer, counted onto
+  # `count`.
+  @spec trailing_zeros(non_neg_integer(), non_neg_integer()) :: non_neg_integer()
+  def trailing_zeros(integer, count) when integer > 0 and rem(integer, 10) == 0 do
     trailing_zeros(Kernel.div(integer, 10), count + 1)
   end
 
-  defp trailing_zeros(_integer, count) do
+  def trailing_zeros(_integer, count) do
     count
   end
 
   defp digit_count(integer) do
-    byte_size(Integer.to_string(integer))
+    length(Integer.digits(integer))
   end
 
   defp check_operand(%Decimal{sign: sign, coef: coef, exp: exp})

@@ -197,9 +197,11 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
-* [ ] **Prove A2 and A3 for `Money.Arithmetic`** — the currency check, and `div/2` within half a unit of its last digit. A2 cannot be stated over `Money.add/2` while Lynx cuts off `Kernel.inspect/1`, which builds its different-currency message; A3 first needs `digit_count/1` without `Integer.to_string/1`.
+* [ ] **Prove A2 for `Money.Arithmetic`** — two currencies always give `{:error, …}`. Blocked on Lynx: `Money.add/2` builds its different-currency message with `inspect/1`, and Lynx does not support cycles between modules, while `Kernel.inspect/1` reaches `Inspect`, `Macro`, `Access` and `IO.ANSI`, which all call back into `Kernel`.
 
 ### Done
+
+* [x] **Prove A3 for `Money.Arithmetic`** — `arithmetic_div_half_unit/2`: for finite operands with exponents from -6176 to 6144 and a non-zero divisor, `div/2` returns a quotient of at most 34 digits with the product of the signs, whose distance from the exact quotient times the divisor is at most half a unit in its last digit, or `{:error, :exponent_out_of_range}`. `digit_count/1` now counts with `Integer.digits/1`. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove A1 for `Money.Arithmetic`** — `arithmetic_add_exact/2`, `arithmetic_sub_exact/2` and `arithmetic_mult_exact/2`: for finite operands with exponents from -6176 to 6144, the sum and difference are exact at the smaller exponent and the product is exact at the sum of the exponents (when that is in range). 2026-12-16, branch `formal-verification`.
 

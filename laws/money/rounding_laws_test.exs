@@ -9,10 +9,11 @@ defmodule Money.RoundingLawsTest do
   # `Money.split/3`: S1 to S4; for `spread_decimal/5`, the core of
   # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
   # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
-  # core of `Money.put_fraction/2`: P1; and for `Money.Arithmetic.add/2`,
-  # `sub/2` and `mult/2`: A1. The lemmas they use are in `rounding_lemmas/`:
-  # `RoundingLemmas.lean`, `SplittingLemmas.lean`, `SpreadingLemmas.lean`,
-  # `IntegerLemmas.lean` and `FractionLemmas.lean`.
+  # core of `Money.put_fraction/2`: P1; for `Money.Arithmetic.add/2`,
+  # `sub/2` and `mult/2`: A1; and for `Money.Arithmetic.div/2`: A3. The
+  # lemmas they use are in `rounding_lemmas/`: `RoundingLemmas.lean`,
+  # `SplittingLemmas.lean`, `SpreadingLemmas.lean`, `IntegerLemmas.lean`,
+  # `FractionLemmas.lean` and `DivisionLemmas.lean`.
 
   alias Money.Arithmetic
   alias Money.Rounding
@@ -457,6 +458,35 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  # A3: a quotient has at most 34 digits and the sign of the product of the
+  # signs, and is within half a unit in its last place of the exact
+  # quotient: twice |quotient × divisor − dividend| is at most one unit of
+  # the quotient times the divisor, compared as integers at the smaller
+  # exponent. A quotient whose exponent is out of range is an error.
+  def divides?(
+        {:ok, %Decimal{sign: sign, coef: coef, exp: exp}},
+        {left_sign, left_coef, left_exp},
+        {right_sign, right_coef, right_exp}
+      )
+      when is_integer(coef) and coef >= 0 and is_integer(exp) do
+    lowest = min(exp + right_exp, left_exp)
+
+    error =
+      value_at(1, coef * right_coef, exp + right_exp, lowest) -
+        value_at(1, left_coef, left_exp, lowest)
+
+    sign == left_sign * right_sign and coef < Integer.pow(10, 34) and
+      2 * abs(error) <= value_at(1, right_coef, exp + right_exp, lowest)
+  end
+
+  def divides?({:error, :exponent_out_of_range}, _left, _right) do
+    true
+  end
+
+  def divides?(_result, _left, _right) do
+    false
+  end
+
   # A1: a finite decimal with an exponent from -6176 to 6144.
   def operand?({sign, coef, exp}) do
     sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp >= -6176 and
@@ -476,6 +506,8 @@ defmodule Money.RoundingLawsTest do
     termination_suffix &Rounding.strip_zeros/4, ~LEAN"partial_fixpoint"
 
     cutoff &Kernel.inspect/1
+    termination_suffix &Integer.digits/3, ~LEAN"partial_fixpoint"
+    termination_suffix &Arithmetic.trailing_zeros/2, ~LEAN"partial_fixpoint"
 
     termination_suffix &Kernel.integer_pow/3, ~LEAN"partial_fixpoint"
     termination_suffix &Rounding.below_power_of_ten?/2, ~LEAN"partial_fixpoint"
@@ -1233,6 +1265,45 @@ defmodule Money.RoundingLawsTest do
       rcases signed_a with rfl | rfl <;> rcases signed_b with rfl | rfl <;>
         simp [«arithmetic_mult_exact:ensures/2», «operand_decimal/1», decimal_eval, product,
           «multiplies?/3», decimal_keys_all, nonneg, Int.mul_neg, Int.neg_mul]
+      """
+
+    # A3: `Money.Arithmetic.div/2` rounds the quotient to 34 digits, within
+    # half a unit in its last place.
+    law arithmetic_div_half_unit(left, right),
+      requires: operand?(left) and operand?(right) and elem(right, 1) > 0,
+      ensures: divides?(Arithmetic.div(operand_decimal(left), operand_decimal(right)), left, right),
+      proof: ~LEAN"""
+      simp only [«arithmetic_div_half_unit:requires/2», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨left_operand, right_operand⟩, positive⟩ := requires
+      obtain ⟨sa, ca, ea, rfl, signed_a, nonneg_a, low_a, high_a⟩ := operand_of left_operand
+      obtain ⟨sb, cb, eb, rfl, signed_b, nonneg_b, low_b, high_b⟩ := operand_of right_operand
+      have second : Erlang.erlang.«element/2» (.integer 2)
+          (.tuple ⟨[.integer sb, .integer cb, .integer eb]⟩) = .ok (.integer cb) := rfl
+      simp only [second, bind, Except.bind] at positive
+      replace positive : 0 < cb := by simpa using positive
+      have division := div_eval sa ca ea sb cb eb signed_a nonneg_a low_a high_a signed_b positive
+        low_b high_b
+      obtain ⟨q, x, B, quotient, qlow, qhigh, bx, bi, lower, upper⟩ :=
+        quotient_eval (sa * sb) ca cb (ea - eb) nonneg_a positive
+      by_cases range : -6176 ≤ x ∧ x ≤ 6144
+      · have built := result_ok (sa * sb) q x range.1 range.2
+        have product := value_at_eval 1 (q * cb) (x + eb) (min (x + eb) ea) (Int.min_le_left _ _)
+        have dividend := value_at_eval 1 ca ea (min (x + eb) ea) (Int.min_le_right _ _)
+        have unit := value_at_eval 1 cb (x + eb) (min (x + eb) ea) (Int.min_le_left _ _)
+        have top := pow_ten 34 (by omega)
+        simp [«arithmetic_div_half_unit:ensures/2», «operand_decimal/1», decimal_eval, division,
+          quotient, built, «divides?/3», decimal_keys_all, product, dividend, unit, top, qlow,
+          Erlang.erlang.«abs/1»]
+        have shifted : x + eb - (B + eb) = x - B := by omega
+        have dividend_shifted : ea - (B + eb) = ea - eb - B := by omega
+        obtain ⟨scaled_lower, scaled_upper⟩ := scale_down (q * cb) ca cb (x + eb) ea
+          (min (x + eb) ea) (B + eb) (by omega) (Int.min_le_left _ _) (Int.min_le_right _ _)
+          (by rw [shifted, dividend_shifted]; grind) (by rw [shifted, dividend_shifted]; grind)
+        exact ⟨by simpa using qhigh, by omega⟩
+      · have refused := result_error (sa * sb) q x range
+        simp [«arithmetic_div_half_unit:ensures/2», «operand_decimal/1», decimal_eval, division,
+          quotient, refused, «divides?/3»]
       """
   end
 end
