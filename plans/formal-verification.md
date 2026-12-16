@@ -155,7 +155,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 ## Later candidates
 
-* **`to_integer_exp/2` and `from_integer/3`** — E1: `integer × 10^exponent + remainder = money` exactly. E2: `to_integer_exp(from_integer(i, c, o), o) = {code, i, -d, zero}` when `i × 10^-d` is a multiple of `u`. Both need pick 1's core. `integer_amount/2` now uses `Integer.pow/2` (2026-12-16), so the law no longer waits on Localize's `power_of_10/1`.
+* **`to_integer_exp/2` and `from_integer/3`** — E1: `integer × 10^exponent + remainder = money` exactly. E2: `to_integer_exp(from_integer(i, c, o), o) = {code, i, -d, zero}` when `i × 10^-d` is a multiple of `u`. Proven 2026-12-16 over `Money.Rounding.integer_exp_decimal/4`, which `Money.to_integer_exp/2` now calls.
 
 * **Arithmetic** — over `Money.Arithmetic`, which reads no process state. A1: `add/2`, `sub/2` and `mult/2` are exact (the result's value is the exact sum, difference or product of the operands' values); A2: two currencies always give `{:error, …}`; A3: `div/2`'s quotient is within half a unit in its 34th digit of the exact quotient.
 
@@ -202,6 +202,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove E1 and E2** — `integer_exp_decimal_reconstructs/6` (the integer in units of `10^-d` and the remainder add up to the amount exactly) and `integer_exp_decimal_round_trips/4` (a multiple of the increment, built as `from_integer/3` builds it, comes back unchanged with a zero remainder), with `Money.Arithmetic.sub/2` proven exact for finite operands in range. 2026-12-16, branch `formal-verification`.
 
 * [x] **Fix `to_integer_exp/2` beyond 34 digits** — the integer comes from the rounded amount with integer arithmetic and `Money.normalize/1` strips zeros exactly through `Money.Arithmetic.normalize/1`, so neither loses digits nor follows the caller's context; NaN and non-money return errors. 2026-12-16, branch `formal-verification`.
 

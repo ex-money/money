@@ -30,7 +30,8 @@ defmodule Money.Rounding do
   @type rounding_mode :: :down | :half_up | :half_even | :ceiling | :floor | :half_down | :up
 
   @typedoc "The reason a function of this module returns an error."
-  @type reason :: :infinite_amount | :exponent_out_of_range | :invalid_arguments | :zero_portions
+  @type reason ::
+          :infinite_amount | :exponent_out_of_range | :invalid_arguments | :zero_portions
 
   @doc """
   Rounds a decimal to a multiple of `increment` units of its last
@@ -96,6 +97,75 @@ defmodule Money.Rounding do
 
   def round_decimal(_amount, _digits, _increment, _rounding_mode) do
     {:error, :invalid_arguments}
+  end
+
+  @doc """
+  Rounds a decimal as `round_decimal/4` does and returns the result as
+  an integer count of units of `10^-digits`, with the remainder.
+
+  The remainder is the amount less the rounded amount, computed
+  exactly. Its exponent is the smaller of the amount's exponent and
+  that of the rounded amount without its trailing zeros, as
+  `Money.sub/2` gives for the amount less the normalized rounded
+  amount.
+
+  ### Arguments
+
+  * `amount` is a `t:Decimal.t/0`.
+
+  * `digits`, `increment` and `rounding_mode` are as for
+    `round_decimal/4`.
+
+  ### Returns
+
+  * `{:ok, {integer, remainder}}` where `integer × 10^-digits` is the
+    rounded amount and `remainder` is a `t:Decimal.t/0`, or
+
+  * `{:error, reason}` for a NaN or infinite amount, an exponent
+    outside -6176 to 6144, or arguments outside the ranges of
+    `round_decimal/4`.
+
+  ### Examples
+
+      iex> Money.Rounding.integer_exp_decimal(Decimal.new("200.012356"), 2, 1, :half_even)
+      {:ok, {20001, Decimal.new("0.002356")}}
+
+      iex> Money.Rounding.integer_exp_decimal(Decimal.new("200.1"), 2, 1, :half_even)
+      {:ok, {20010, Decimal.new("0.0")}}
+
+  """
+  @spec integer_exp_decimal(Decimal.t(), non_neg_integer(), pos_integer(), rounding_mode()) ::
+          {:ok, {integer(), Decimal.t()}} | {:error, reason() | :not_finite}
+  def integer_exp_decimal(%Decimal{coef: :NaN}, _digits, _increment, _rounding_mode) do
+    {:error, :not_finite}
+  end
+
+  def integer_exp_decimal(amount, digits, increment, rounding_mode) do
+    with {:ok, %Decimal{sign: sign, coef: coef} = rounded} <-
+           round_decimal(amount, digits, increment, rounding_mode),
+         {:ok, remainder} <- Money.Arithmetic.sub(amount, strip_zeros(rounded, amount)) do
+      {:ok, {sign * coef, remainder}}
+    end
+  end
+
+  # The rounded amount without the trailing zeros of its coefficient,
+  # but never past the amount's exponent, beyond which they cannot
+  # change the remainder's exponent. A zero has exponent 0, as
+  # `Decimal.normalize/1` gives it.
+  defp strip_zeros(%Decimal{sign: sign, coef: 0}, _amount) do
+    %Decimal{sign: sign, coef: 0, exp: 0}
+  end
+
+  defp strip_zeros(%Decimal{sign: sign, coef: coef, exp: exp}, %Decimal{exp: limit}) do
+    strip_zeros(sign, coef, exp, limit)
+  end
+
+  defp strip_zeros(sign, coef, exp, limit) when exp < limit and rem(coef, 10) == 0 do
+    strip_zeros(sign, Kernel.div(coef, 10), exp + 1, limit)
+  end
+
+  defp strip_zeros(sign, coef, exp, _limit) do
+    %Decimal{sign: sign, coef: coef, exp: exp}
   end
 
   @doc """

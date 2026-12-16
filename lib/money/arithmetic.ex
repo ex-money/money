@@ -54,12 +54,15 @@ defmodule Money.Arithmetic do
 
   """
   @spec add(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
-  def add(%Decimal{} = left, %Decimal{} = right) do
+  def add(
+        %Decimal{sign: left_sign, exp: left_exp} = left,
+        %Decimal{sign: right_sign, exp: right_exp} = right
+      ) do
     with :ok <- check_operand(left),
          :ok <- check_operand(right) do
-      exp = Kernel.min(left.exp, right.exp)
+      exp = Kernel.min(left_exp, right_exp)
       sum = signed_coef(left, exp) + signed_coef(right, exp)
-      {:ok, %Decimal{sign: sum_sign(sum, left.sign, right.sign), coef: abs(sum), exp: exp}}
+      {:ok, %Decimal{sign: sum_sign(sum, left_sign, right_sign), coef: abs(sum), exp: exp}}
     end
   end
 
@@ -85,8 +88,8 @@ defmodule Money.Arithmetic do
 
   """
   @spec sub(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
-  def sub(%Decimal{} = left, %Decimal{sign: sign} = right) do
-    add(left, %{right | sign: -sign})
+  def sub(%Decimal{} = left, %Decimal{sign: sign, coef: coef, exp: exp}) do
+    add(left, %Decimal{sign: -sign, coef: coef, exp: exp})
   end
 
   @doc """

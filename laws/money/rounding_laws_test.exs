@@ -6,9 +6,11 @@ defmodule Money.RoundingLawsTest do
   # `Money.round/2`: R1 (totality), R2 (the shape of the result), R3 (the
   # chosen neighbour), R4 (idempotence) and R5 (monotonicity) of
   # plans/formal-verification.md; for `split_decimal/5`, the core of
-  # `Money.split/3`: S1 to S4; and for `spread_decimal/5`, the core of
-  # `Money.spread/3`: S5. The lemmas they use are in `rounding_lemmas/`:
-  # `RoundingLemmas.lean`, `SplittingLemmas.lean` and `SpreadingLemmas.lean`.
+  # `Money.split/3`: S1 to S4; for `spread_decimal/5`, the core of
+  # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
+  # `Money.to_integer_exp/2`: E1 and E2. The lemmas they use are in
+  # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
+  # `SpreadingLemmas.lean` and `IntegerLemmas.lean`.
 
   alias Money.Rounding
 
@@ -349,8 +351,49 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  # E1: the integer, in units of 10^-digits, and the remainder add up to
+  # the amount exactly, compared at the smaller of its exponent and -digits.
+  def reconstructs?(
+        {:ok, {integer, %Decimal{sign: remainder_sign, coef: remainder_coef, exp: remainder_exp}}},
+        sign,
+        coef,
+        exp,
+        digits
+      )
+      when is_integer(integer) and is_integer(remainder_coef) and is_integer(remainder_exp) do
+    lowest = min(exp, -digits)
+
+    remainder_exp >= lowest and
+      integer * Integer.pow(10, -digits - lowest) +
+        value_at(remainder_sign, remainder_coef, remainder_exp, lowest) ==
+        value_at(sign, coef, exp, lowest)
+  end
+
+  def reconstructs?(_result, _sign, _coef, _exp, _digits) do
+    false
+  end
+
+  # E2: the decimal `Money.from_integer/3` builds from an integer.
+  def integer_decimal(integer, digits) when integer < 0 do
+    decimal(-1, -integer, -digits)
+  end
+
+  def integer_decimal(integer, digits) do
+    decimal(1, integer, -digits)
+  end
+
+  # E2: the integer comes back with a zero remainder.
+  def round_trips?({:ok, {integer, %Decimal{coef: 0}}}, integer) do
+    true
+  end
+
+  def round_trips?(_result, _integer) do
+    false
+  end
+
   laws "rounding" do
     postlude ["rounding_lemmas"]
+    termination_suffix &Rounding.strip_zeros/4, ~LEAN"partial_fixpoint"
 
     cutoff &Kernel.inspect/1
 
@@ -900,5 +943,91 @@ defmodule Money.RoundingLawsTest do
         simp [«spread_decimal_refuses_exponents:ensures/11», decimal_eval, concat_eval, refused,
           «exponent_error?/1»]
         """
+
+    # E1: `integer_exp_decimal/4`, the core of `Money.to_integer_exp/2`,
+    # gives an integer and a remainder that add up to the amount exactly.
+    law integer_exp_decimal_reconstructs(sign, coef, exp, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(digits) and digits >= 0 and
+          digits <= 6176 and is_integer(increment) and increment > 0 and mode?(mode),
+      ensures:
+        reconstructs?(
+          Rounding.integer_exp_decimal(decimal(sign, coef, exp), digits, increment, mode),
+          sign,
+          coef,
+          exp,
+          digits
+        ),
+      proof: ~LEAN"""
+      simp only [«integer_exp_decimal_reconstructs:requires/6», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, el⟩, eh⟩, di⟩, dn⟩, dw⟩, ii⟩, ip⟩, moded⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have low := ge_of el
+      have digits := ge_of dn
+      have wide := le_of dw
+      obtain ⟨r', e', t, result, signed_t, product, scaled, above⟩ :=
+        integer_exp_eval m named s c e d i sign_one (ge_of cn) low (le_of eh) digits wide (gt_of ip)
+      have unit := pow_ten (-d - min e (-d)) (by omega)
+      have remainder := value_at_eval t
+        (s * c * 10 ^ (e - min e e').toNat - s * r' * 10 ^ (e' - min e e').toNat).natAbs
+        (min e e') (min e (-d)) (by omega)
+      have amount := value_at_eval s c e (min e (-d)) (by omega)
+      have keys := decimal_keys_all t
+        (s * c * 10 ^ (e - min e e').toNat - s * r' * 10 ^ (e' - min e e').toNat).natAbs (min e e')
+      have ordered : min e (-d) ≤ min e e' := by omega
+      simp [«integer_exp_decimal_reconstructs:ensures/6», decimal_eval, result,
+        «reconstructs?/5», keys, unit, remainder, amount, ordered]
+      rw [product, scaled]
+      exact reconstructed s c e r' e' d above
+      """
+
+    # E2: an integer that is a multiple of the increment, made into a
+    # decimal as `Money.from_integer/3` makes it, comes back from
+    # `integer_exp_decimal/4` unchanged, with a zero remainder.
+    law integer_exp_decimal_round_trips(integer, digits, increment, mode),
+      requires:
+        is_integer(integer) and is_integer(digits) and digits >= 0 and digits <= 6176 and
+          is_integer(increment) and increment > 0 and rem(integer, increment) == 0 and
+          mode?(mode),
+      ensures:
+        round_trips?(
+          Rounding.integer_exp_decimal(integer_decimal(integer, digits), digits, increment, mode),
+          integer
+        ),
+      proof: ~LEAN"""
+      simp only [«integer_exp_decimal_round_trips:requires/4», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨ni, di⟩, dn⟩, dw⟩, ii⟩, ip⟩, divides⟩, moded⟩ := requires
+      obtain ⟨n, rfl⟩ := integer_of ni
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      have positive := gt_of ip
+      obtain ⟨q, multiple⟩ := divides_of positive divides
+      have magnitude : (n.natAbs : Int) = i * (q.natAbs : Int) := by
+        rw [multiple, Int.natAbs_mul, Int.natCast_mul, Int.natAbs_of_nonneg (by omega)]
+      have signed : (if n < 0 then (-1 : Int) else 1) = 1 ∨ (if n < 0 then (-1 : Int) else 1) = -1 := by
+        split <;> simp
+      obtain ⟨r', e', t, result, -, -, scaled, above⟩ :=
+        integer_exp_eval m named (if n < 0 then -1 else 1) n.natAbs (-d) d i signed (by omega)
+          (by have := le_of dw; omega) (by have := ge_of dn; omega) (ge_of dn) (le_of dw) positive
+      have rounded := rounded_of_multiple m (if n < 0 then -1 else 1) q.natAbs d i (by omega) positive
+      rw [← magnitude] at rounded
+      rw [rounded] at result scaled
+      have zero := remainder_zero (if n < 0 then -1 else 1) n.natAbs r' e' d scaled above
+      have whole : (if n < 0 then (-1 : Int) else 1) * n.natAbs = n := by
+        split <;> omega
+      rw [zero, whole] at result
+      simp [«integer_exp_decimal_round_trips:ensures/4», integer_decimal_eval, result,
+        «round_trips?/2», decimal_keys_coef]
+      """
   end
 end

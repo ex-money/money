@@ -3401,16 +3401,15 @@ defmodule Money do
           | {:error, {module(), String.t()}}
   def to_integer_exp(money, options \\ [])
 
-  def to_integer_exp(%Money{} = money, options) do
-    # The integer is read from the rounded amount with integer arithmetic,
-    # so it keeps every digit and does not follow the caller's
-    # `Decimal.Context`.
-    with %Money{} = rounded <- Money.round(money, options),
-         {:ok, remainder} <- Money.sub(money, normalize(rounded)),
-         {:ok, currency} <- Money.Currency.currency_for_code(money.currency),
-         {:ok, digits, _options} <- digits_from_options(currency, options),
-         {:ok, integer} <- integer_amount(rounded.amount, digits) do
-      {money.currency, integer, -digits, remainder}
+  def to_integer_exp(%Money{currency: code, amount: amount}, options) do
+    # `Money.Rounding.integer_exp_decimal/4` rounds as `round/2` does and
+    # returns the integer and the remainder with integer arithmetic, so
+    # every digit is kept whatever the caller's `Decimal.Context`.
+    with :ok <- check_options(options),
+         {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options),
+         {:ok, {integer, remainder}} <-
+           integer_exp_amount(amount, digits, increment, rounding_mode) do
+      {code, integer, -digits, %Money{currency: code, amount: remainder}}
     end
   end
 
@@ -3418,21 +3417,25 @@ defmodule Money do
     {:error, {Money.Invalid, "Cannot convert #{inspect(other)} to an integer"}}
   end
 
-  # The rounded amount is a whole number of units of 10 ** -digits, so
-  # the division is exact.
-  defp integer_amount(%Decimal{sign: sign, coef: coef, exp: exp}, digits)
-       when is_integer(coef) do
-    shift = exp + digits
-
-    if shift >= 0 do
-      {:ok, sign * coef * Integer.pow(10, shift)}
+  defp check_options(options) do
+    if Keyword.keyword?(options) do
+      :ok
     else
-      {:ok, sign * Kernel.div(coef, Integer.pow(10, -shift))}
+      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
     end
   end
 
-  defp integer_amount(amount, _digits) do
-    {:error, {Money.InvalidAmountError, "Cannot convert #{inspect(amount)} to an integer"}}
+  defp integer_exp_amount(amount, digits, increment, rounding_mode) do
+    case Money.Rounding.integer_exp_decimal(amount, digits, increment, rounding_mode) do
+      {:ok, integer_and_remainder} ->
+        {:ok, integer_and_remainder}
+
+      {:error, :not_finite} ->
+        {:error, {Money.InvalidAmountError, "Cannot convert #{inspect(amount)} to an integer"}}
+
+      {:error, reason} ->
+        {:error, rounding_error(reason, amount)}
+    end
   end
 
   @doc """
