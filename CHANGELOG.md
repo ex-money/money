@@ -2,9 +2,9 @@
 
 **Note** `ex_money` 5.17.0 and later is supported on Elixir 1.12 and later versions only.
 
-## Money v6.4.1
+## Money v6.5.0
 
-This is the changelog for Money v6.4.1, which is not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+This is the changelog for Money v6.5.0, which is not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
 
 Most applications see no change. The [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html) shows which results differ from Money 6.4.0 and how to check your code.
 

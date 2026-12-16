@@ -804,7 +804,7 @@ The companion package [ex_money_sql](https://hex.pm/packages/ex_money_sql) provi
 ```elixir
 def deps do
   [
-    {:ex_money, "~> 6.4"},
+    {:ex_money, "~> 6.5"},
     ...
   ]
 end
@@ -945,4 +945,4 @@ This is outside the domain of `Money`.
 
 ## License
 
-Money is released under the Apache License, Version 2.0. See [LICENSE.md](https://github.com/ex-money/money/blob/v6.4.0/LICENSE.md).
+Money is released under the Apache License, Version 2.0. See [LICENSE.md](https://github.com/ex-money/money/blob/v6.5.0/LICENSE.md).

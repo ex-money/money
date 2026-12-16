@@ -1,7 +1,7 @@
 defmodule Money.Mixfile do
   use Mix.Project
 
-  @version "6.4.0"
+  @version "6.5.0"
   @source_url "https://github.com/ex-money/money"
 
   def project do

@@ -2,7 +2,7 @@
 
 **Status:** in progress, 2026-12-16
 
-This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.4.1, and every candidate in the table except `Money.Financial` now has laws. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.5.0, and every candidate in the table except `Money.Financial` now has laws. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
 ## What Lynx is
 
@@ -32,10 +32,10 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 | `Money.split/3` and `spread/3` | Bills, instalments, allocations | Exact: nothing lost, bounded remainder | Medium: three defects found now |
 | `to_integer_exp/2` and `from_integer/3` | Payment gateways' minor units | Exact: reconstruction and round trip | Low |
 | `add`, `sub`, `mult`, `div` | Everything | Exact within Decimal's precision | Context dependence found now |
-| `Money.put_fraction/2` | Price endings | Exact since 6.4.1 | Four defects, fixed for 6.4.1 |
-| `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Exact with integers since 6.4.1 | NaN and non-money raised, fixed for 6.4.1 |
-| `to_currency/3` and `cross_rate/3` | Every conversion and cross-currency sum | One rounding since 6.4.1 | Bad rates converted or raised, fixed for 6.4.1 |
-| `sum/2` | Totals | Exact in one currency since 6.4.1 | Raised for an empty list, non-money and an add error part-way, fixed for 6.4.1 |
+| `Money.put_fraction/2` | Price endings | Exact since 6.5.0 | Four defects, fixed for 6.5.0 |
+| `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Exact with integers since 6.5.0 | NaN and non-money raised, fixed for 6.5.0 |
+| `to_currency/3` and `cross_rate/3` | Every conversion and cross-currency sum | One rounding since 6.5.0 | Bad rates converted or raised, fixed for 6.5.0 |
+| `sum/2` | Totals | Exact in one currency since 6.5.0 | Raised for an empty list, non-money and an add error part-way, fixed for 6.5.0 |
 | `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
 
 `Money.round/2` ranks first because three other core functions call it and because rounding is where money is visibly gained or lost. `split/3` ranks second: its whole contract is conservation, which is what a law states and a sample cannot. The integer conversions are the boundary to card processors, and their laws are short once rounding is pure, so they come third. Arithmetic is mostly Decimal's correctness, and Money's own part, the currency check, is a few lines. `put_fraction/2` needs a rewrite before a law is worth writing. `Money.Financial` works in floats, which a law can only treat as opaque.
@@ -44,43 +44,43 @@ Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions
 
 ## Defects found while surveying
 
-All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.4.1.
+All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decimal 3.2.0 and Localize 1.12.1. The double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.5.0.
 
 ### `Money.round/2`
 
-* **Cash rounding rounds twice** — the amount is first rounded to the cash digits and then to the increment, so the increment step sees a value that may already sit on its tie. For an even increment (DKK 0.50, MRU 0.20, or a custom currency with `cash_round_nearest: 10`) the result is not the nearest multiple: DKK 1.749 gives 2.00 where 1.50 is nearer, DKK 1.251 gives 1.00 with the default `:half_even` where 1.50 is nearer, MRU 0.299 gives 0.40 where 0.20 is nearer, and MRU 0.101 gives 0.00. Odd increments (CAD, CHF, HUF) are not affected, because a value at their digits can never be a tie. Fixed for 6.4.1 (Kip, 2026-12-15): the amount is rounded once, straight to the multiple of the increment, with integer arithmetic; an exhaustive test over every CLDR cash currency, several custom increments and all seven rounding modes checks it against an exact rational reference.
+* **Cash rounding rounds twice** — the amount is first rounded to the cash digits and then to the increment, so the increment step sees a value that may already sit on its tie. For an even increment (DKK 0.50, MRU 0.20, or a custom currency with `cash_round_nearest: 10`) the result is not the nearest multiple: DKK 1.749 gives 2.00 where 1.50 is nearer, DKK 1.251 gives 1.00 with the default `:half_even` where 1.50 is nearer, MRU 0.299 gives 0.40 where 0.20 is nearer, and MRU 0.101 gives 0.00. Odd increments (CAD, CHF, HUF) are not affected, because a value at their digits can never be a tie. Fixed for 6.5.0 (Kip, 2026-12-15): the amount is rounded once, straight to the multiple of the increment, with integer arithmetic; an exhaustive test over every CLDR cash currency, several custom increments and all seven rounding modes checks it against an exact rational reference.
 
-* **It raises on inputs it accepts** — an unknown `:rounding_mode` raises `FunctionClauseError` from `Decimal.increment?/5`, a `:currency_digits` integer outside Decimal's exponent range (7000) raises `Decimal.Error`, ±Infinity raises `Decimal.Error`, and an amount wider than 34 digits raises `Decimal.Error` ("result has more digits than the precision"). The `@spec` promises a money or `{:error, …}`. Fixed for 6.4.1 (Kip, 2026-12-15): these return `{:error, …}`, as do options that are not a keyword list, a value that is not a money and a custom increment that is not a positive integer; `:currency_digits` is bounded to 0..6143 and amount exponents to 6144, and rounding uses integers alone, so wide amounts round exactly and the caller's context and traps cannot make it raise.
+* **It raises on inputs it accepts** — an unknown `:rounding_mode` raises `FunctionClauseError` from `Decimal.increment?/5`, a `:currency_digits` integer outside Decimal's exponent range (7000) raises `Decimal.Error`, ±Infinity raises `Decimal.Error`, and an amount wider than 34 digits raises `Decimal.Error` ("result has more digits than the precision"). The `@spec` promises a money or `{:error, …}`. Fixed for 6.5.0 (Kip, 2026-12-15): these return `{:error, …}`, as do options that are not a keyword list, a value that is not a money and a custom increment that is not a positive integer; `:currency_digits` is bounded to 0..6143 and amount exponents to 6144, and rounding uses integers alone, so wide amounts round exactly and the caller's context and traps cannot make it raise.
 
 ### `Money.split/3`
 
-* **Zero parts raises** — `split(money, 0)` raises `Decimal.Error` (`division_by_zero`), though the `@spec` admits `non_neg_integer`. Negative parts are accepted and give a negative share. Fixed for 6.4.1: parts that are not a positive integer return `{:error, {ArgumentError, …}}`.
+* **Zero parts raises** — `split(money, 0)` raises `Decimal.Error` (`division_by_zero`), though the `@spec` admits `non_neg_integer`. Negative parts are accepted and give a negative share. Fixed for 6.5.0: parts that are not a positive integer return `{:error, {ArgumentError, …}}`.
 
-* **The remainder's sign is not defined for a negative money** — `split(USD -100, 3)` gives a remainder of -0.01 and `split(USD -200, 3)` gives +0.01. The retry with `:down` runs only when the remainder is negative, which for a negative money changes nothing. Fixed for 6.4.1 (Kip, 2026-12-15): the retry runs when the remainder's sign is the opposite of the money's, so the remainder always takes the money's sign.
+* **The remainder's sign is not defined for a negative money** — `split(USD -100, 3)` gives a remainder of -0.01 and `split(USD -200, 3)` gives +0.01. The retry with `:down` runs only when the remainder is negative, which for a negative money changes nothing. Fixed for 6.5.0 (Kip, 2026-12-15): the retry runs when the remainder's sign is the opposite of the money's, so the remainder always takes the money's sign.
 
-* **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`. Fixed for 6.4.1: the error from `round/2` is returned, and the `@spec` names it.
+* **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`. Fixed for 6.5.0: the error from `round/2` is returned, and the `@spec` names it.
 
-* **A long amount's remainder takes the other sign** — `split_with_rounding/3` rounded the quotient `Money.Arithmetic.div/2` had already rounded to 34 digits, so for an amount of 33 or more digits just below a multiple of the parts the share crossed the unit boundary and the `:down` retry, rounding the same quotient, could not recover: USD 140.01999999999999999999999999999999 in 7001 parts left -1E-32, and 268 of 336 constructed amounts of 34 to 42 digits failed S3. An exponent above 6144 or below -6176 raised from `div!/2`. Found while stating S3 (2026-12-15) and fixed for 6.4.1: `Money.Rounding.split_decimal/5` rounds the exact quotient with `round_quotient/5` and computes the remainder with integers; the share is unchanged on 1,910,160 ordinary cases.
+* **A long amount's remainder takes the other sign** — `split_with_rounding/3` rounded the quotient `Money.Arithmetic.div/2` had already rounded to 34 digits, so for an amount of 33 or more digits just below a multiple of the parts the share crossed the unit boundary and the `:down` retry, rounding the same quotient, could not recover: USD 140.01999999999999999999999999999999 in 7001 parts left -1E-32, and 268 of 336 constructed amounts of 34 to 42 digits failed S3. An exponent above 6144 or below -6176 raised from `div!/2`. Found while stating S3 (2026-12-15) and fixed for 6.5.0: `Money.Rounding.split_decimal/5` rounds the exact quotient with `round_quotient/5` and computes the remainder with integers; the share is unchanged on 1,910,160 ordinary cases.
 
 * **The rounding mode never changes a split** — the proof of S1 to S3 shows that a remainder of the money's sign below `n` units leaves one share only, the quotient truncated to whole units: a mode that rounds away from zero leaves a remainder of the other sign, and the `:down` retry undoes it. So `:rounding_mode` has no effect on `split/3` for a finite amount, though the doc described it as rounding with the mode. Found while proving S3 (2026-12-16). Decided (Kip, 2026-12-16): document the truncation. `split_decimal/4` takes no mode and truncates with `:down` once; `split/3` still checks `:rounding_mode`, and its doc says the share is always truncated. S1 to S4 are restated without the mode.
 
 ### `Money.spread/3`
 
-* **A share's rounding error raises** — `spread/3` piped `round/2` for each share into `sub!/2`, so an invalid `:rounding_mode`, `:currency_digits` or options list raised `Money.Invalid`, and a trap in the caller's context raised from `mult!/2`, `add!/2` or `Decimal.div/2`. Fixed for 6.4.1: every share's rounding and arithmetic error is returned as `{:error, …}`.
+* **A share's rounding error raises** — `spread/3` piped `round/2` for each share into `sub!/2`, so an invalid `:rounding_mode`, `:currency_digits` or options list raised `Money.Invalid`, and a trap in the caller's context raised from `mult!/2`, `add!/2` or `Decimal.div/2`. Fixed for 6.5.0: every share's rounding and arithmetic error is returned as `{:error, …}`.
 
-* **Portions are not validated** — 0, a negative count or `[]` raise `RuntimeError` ("Amount to spread must be Money.t()") or `FunctionClauseError`; portions summing to zero (`[0, 0]`, `[1, -1]`) and non-numeric portions raise `ArithmeticError`; a number after a money raises; an amount that is not a money raises `RuntimeError`; and `spread([], …)` returns `[]`. Fixed for 6.4.1 (Kip, 2026-12-15): each returns `{:error, …}`; negative portions that do not sum to zero are still accepted, and `spread([], …)` still returns `[]`, as its test documents.
+* **Portions are not validated** — 0, a negative count or `[]` raise `RuntimeError` ("Amount to spread must be Money.t()") or `FunctionClauseError`; portions summing to zero (`[0, 0]`, `[1, -1]`) and non-numeric portions raise `ArithmeticError`; a number after a money raises; an amount that is not a money raises `RuntimeError`; and `spread([], …)` returns `[]`. Fixed for 6.5.0 (Kip, 2026-12-15): each returns `{:error, …}`; negative portions that do not sum to zero are still accepted, and `spread([], …)` still returns `[]`, as its test documents.
 
-* **Cash shares do not add up, and wide amounts spread unevenly** — `spread/3` rounded the amount to the currency's digits but each share with the caller's options, so with `currency_digits: :cash` the last share was rounded again and the shares missed the total (`:DKK` 1.01 in two cash halves gave 0.50 + 0.50). Integer and float portions went through float division in `prop_remaining/2`, so USD 1E40 in thirds gave shares 1E24 apart, and monies through a 34-digit quotient. Fixed for 6.4.1 (2026-12-16): `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes every share with integers, exactly; floats are read as their shortest decimals. A digital token's shares are quotients to 34 digits.
+* **Cash shares do not add up, and wide amounts spread unevenly** — `spread/3` rounded the amount to the currency's digits but each share with the caller's options, so with `currency_digits: :cash` the last share was rounded again and the shares missed the total (`:DKK` 1.01 in two cash halves gave 0.50 + 0.50). Integer and float portions went through float division in `prop_remaining/2`, so USD 1E40 in thirds gave shares 1E24 apart, and monies through a 34-digit quotient. Fixed for 6.5.0 (2026-12-16): `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes every share with integers, exactly; floats are read as their shortest decimals. A digital token's shares are quotients to 34 digits.
 
 * **`to_integer_exp/2` loses digits beyond 34** — `Money.to_integer_exp(USD 100000465116279069767441860465116.28)` returned the coefficient `…630` and a remainder of -0.02, and followed the caller's context. Found while testing the `spread/3` fix and fixed, 2026-12-16.
 
 ### Arithmetic
 
-* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.4.1) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.4.1, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Decided and fixed for 6.4.1 (Kip, 2026-12-15): `Money.Arithmetic` adds, subtracts and multiplies finite amounts exactly with integers and divides to 34 digits with banker's rounding, whatever the caller's context; an exponent outside -6176 to 6144 is an error, not an Infinity money. `Money.to_currency/3` multiplies by the target rate and divides by the source rate, so a conversion rounds once.
+* **Money arithmetic follows the caller's Decimal context** — `add/2`, `mult/2` and `div/2` read `Decimal.Context` (and `round/2` did before 6.5.0) from the process dictionary. Under `Decimal.Context.update(&%{&1 | precision: 5})`, `Money.add(USD 1234.56, USD 0.01)` returns USD 1234.6 without any error, and `Money.round(USD 1234.567)` raised before 6.5.0, which rounds without the context. With the default context (precision 34), two 38-digit amounts add to a rounded 34-digit result. Decided and fixed for 6.5.0 (Kip, 2026-12-15): `Money.Arithmetic` adds, subtracts and multiplies finite amounts exactly with integers and divides to 34 digits with banker's rounding, whatever the caller's context; an exponent outside -6176 to 6144 is an error, not an Infinity money. `Money.to_currency/3` multiplies by the target rate and divides by the source rate, so a conversion rounds once.
 
-* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`. Fixed for 6.4.1: a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses (±Infinity by ±Infinity) or the caller's context traps return `{:error, …}`. The division no longer follows the caller's context (below).
+* **Dividing by zero raises** — `Money.div(money, 0)` raises `Decimal.Error`; its `@spec` promises `{:ok, …}` or `{:error, …}`. Fixed for 6.5.0: a zero divisor, a value that is not a money, an amount that is not a `Decimal`, and a division Decimal refuses (±Infinity by ±Infinity) or the caller's context traps return `{:error, …}`. The division no longer follows the caller's context (below).
 
-* **Adding, subtracting and multiplying raise** — `add/2`, `sub/2` and `mult/2` raise `FunctionClauseError` for a value that is not a money or an amount that is not a `Decimal`, and `Decimal.Error` for ±Infinity less ±Infinity, ±Infinity by zero and any signal the caller's context traps; their `@spec`s promise `{:ok, …}` or `{:error, …}`. Found 2026-12-15 and fixed for 6.4.1: each returns `{:error, …}`, through the same Decimal boundary as `div/2`. Overflow is now an error rather than an Infinity money.
+* **Adding, subtracting and multiplying raise** — `add/2`, `sub/2` and `mult/2` raise `FunctionClauseError` for a value that is not a money or an amount that is not a `Decimal`, and `Decimal.Error` for ±Infinity less ±Infinity, ±Infinity by zero and any signal the caller's context traps; their `@spec`s promise `{:ok, …}` or `{:error, …}`. Found 2026-12-15 and fixed for 6.5.0: each returns `{:error, …}`, through the same Decimal boundary as `div/2`. Overflow is now an error rather than an Infinity money.
 
 ### `Money.put_fraction/2`
 
@@ -92,7 +92,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 * **It goes through floats** — `Decimal.from_float/1` of `:math.pow/2`, which a law cannot follow.
 
-All four fixed for 6.4.1 (Kip, 2026-12-15): `put_fraction/2` keeps the truncated integer part and the sign, sets a fraction from 0 to `10^d - 1` with the currency's `d` digits in integers, and returns `{:error, …}` for any other fraction, an infinite amount, an exponent above 6144 and a value that is not a money. USD 1.99 with the default 0 is now 1.00 where it was 2.0.
+All four fixed for 6.5.0 (Kip, 2026-12-15): `put_fraction/2` keeps the truncated integer part and the sign, sets a fraction from 0 to `10^d - 1` with the currency's `d` digits in integers, and returns `{:error, …}` for any other fraction, an infinite amount, an exponent above 6144 and a value that is not a money. USD 1.99 with the default 0 is now 1.00 where it was 2.0.
 
 ### Dependencies
 
@@ -102,17 +102,17 @@ All four fixed for 6.4.1 (Kip, 2026-12-15): `put_fraction/2` keeps the truncated
 
 ### Code
 
-`Money.round/2`, `round_money/2`, `round_amount/4`, `scaled_fraction/3`, `increments_away/5`, `tie_away/2`, `increment_from_options/2`, `rounding_mode_from_options/1` and `digits_from_options/2` in `lib/money.ex`. Since 6.4.1 they use integers alone, with `Decimal.new/3` to build the result.
+`Money.round/2`, `round_money/2`, `round_amount/4`, `scaled_fraction/3`, `increments_away/5`, `tie_away/2`, `increment_from_options/2`, `rounding_mode_from_options/1` and `digits_from_options/2` in `lib/money.ex`. Since 6.5.0 they use integers alone, with `Decimal.new/3` to build the result.
 
 ### Properties
 
 Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under options `o`, `d` for the digits `o` selects, and `u` for the unit: the increment times 10^-d, or 10^-d when the increment is 0 or `nil`.
 
-* **R1, totality** — for every finite `Decimal` amount, every currency meeting the invariant, every `:currency_digits` (`:iso`, `:cash`, `:accounting`, or an integer from 0 to a stated bound) and every Decimal rounding mode, `R` returns a money and never raises. An invalid option returns `{:error, …}`. This is the law that would have caught the HUF crash fixed in 6.4.0, and it holds since 6.4.1 for `:currency_digits` up to 6143 and exponents up to 6144.
+* **R1, totality** — for every finite `Decimal` amount, every currency meeting the invariant, every `:currency_digits` (`:iso`, `:cash`, `:accounting`, or an integer from 0 to a stated bound) and every Decimal rounding mode, `R` returns a money and never raises. An invalid option returns `{:error, …}`. This is the law that would have caught the HUF crash fixed in 6.4.0, and it holds since 6.5.0 for `:currency_digits` up to 6143 and exponents up to 6144.
 
 * **R2, digits kept** — the result's exponent is exactly `-d` (DKK cash 123.50 is "123.50", the 6.4.0 decision), and its currency is the input's.
 
-* **R3, the chosen neighbour** — the result is a multiple of `u`, and it is the lower or the upper neighbouring multiple of the amount itself as the mode chooses, with ties decided on the amount. This failed for even increments before 6.4.1 (above).
+* **R3, the chosen neighbour** — the result is a multiple of `u`, and it is the lower or the upper neighbouring multiple of the amount itself as the mode chooses, with ties decided on the amount. This failed for even increments before 6.5.0 (above).
 
 * **R4, idempotence** — `R(R(m, c, o), c, o) = R(m, c, o)`.
 
@@ -124,7 +124,7 @@ Write `R(m, c, o)` for the rounded amount of a money `m` in currency `c` under o
 
 * **A pure core that takes the currency** — `Money.round/2` reads the currency with `Money.Currency.currency_for_code/1`, which a law cannot reach (see "Limits"). Move the rounding into public `@doc false` functions that take the `%Localize.Currency{}` struct, for example `Money.Rounding.round(amount, currency, options)`, and keep `Money.round/2` as the lookup followed by that call. The core returns its errors as data (`{:error, {:invalid_digits, value}}`) and the wrapper builds the message, because a message built with `inspect/1` must be cut off and an error branch that reaches it cannot be proven.
 
-* **Round once to the increment** — done for 6.4.1: the private `round_amount/4` divides the coefficient by the increment with integers and lets `Decimal.round/3` choose the neighbour from a two-place stand-in for the quotient (sign, parity, fraction against one half), so the division is exact and needs no Decimal context. A law over it is integer division and `omega`, as Localize's `increment_chooses_multiple/6` for `Localize.Utils.Decimal.round_to_increment/3` (committed `37fb0147` on Localize's `formal-verification` branch, in no released Localize) shows. Decided (Kip, 2026-12-16): Money keeps its own implementation and proofs. Localize's `round_to_increment/3` is on its `main` but in no release up to 1.14.3, would need a Localize floor above `~> 1.5`, and does not cover what Money's core shares with `split/3`, `spread/3` and `to_integer_exp/2` (errors as data, amounts wider than 34 digits).
+* **Round once to the increment** — done for 6.5.0: the private `round_amount/4` divides the coefficient by the increment with integers and lets `Decimal.round/3` choose the neighbour from a two-place stand-in for the quotient (sign, parity, fraction against one half), so the division is exact and needs no Decimal context. A law over it is integer division and `omega`, as Localize's `increment_chooses_multiple/6` for `Localize.Utils.Decimal.round_to_increment/3` (committed `37fb0147` on Localize's `formal-verification` branch, in no released Localize) shows. Decided (Kip, 2026-12-16): Money keeps its own implementation and proofs. Localize's `round_to_increment/3` is on its `main` but in no release up to 1.14.3, would need a Localize floor above `~> 1.5`, and does not cover what Money's core shares with `split/3`, `spread/3` and `to_integer_exp/2` (errors as data, amounts wider than 34 digits).
 
 * **Invariant predicate and data test** — `Money.Rounding.currency_shaped?/1` (digits, cash digits and ISO digits are non-negative integers or `nil` where CLDR allows it, increments are non-negative integers or `nil`), with an ExUnit test that runs it over `Localize.Currency.known_currency_codes/0` and over currencies built with `Money.Currency.new/2`.
 
@@ -142,11 +142,11 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **S2, the share is rounded** — `s` is a multiple of `u` with exponent `-d`, as `R` gives.
 
-* **S3, the remainder is bounded** — for `m ≥ 0`, `0 ≤ r < n × u`. Note that the bound is `n` units, not one: USD 200 in 3 parts leaves 0.02. For `m < 0` the mirrored bound `-n × u < r ≤ 0` is what conservation suggests, and it holds since 6.4.1.
+* **S3, the remainder is bounded** — for `m ≥ 0`, `0 ≤ r < n × u`. Note that the bound is `n` units, not one: USD 200 in 3 parts leaves 0.02. For `m < 0` the mirrored bound `-n × u < r ≤ 0` is what conservation suggests, and it holds since 6.5.0.
 
-* **S4, totality** — for `n ≥ 1` and every currency meeting the invariant, `split/3` returns a pair; `n = 0` and an unknown currency return `{:error, …}` rather than raise. Both hold since 6.4.1, up to the Decimal limits under R1.
+* **S4, totality** — for `n ≥ 1` and every currency meeting the invariant, `split/3` returns a pair; `n = 0` and an unknown currency return `{:error, …}` rather than raise. Both hold since 6.5.0, up to the Decimal limits under R1.
 
-* **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. Since 6.4.1 every kind of portions is read as decimals and spread with integers by `Money.Rounding.spread_decimal/5`, so the law covers them all.
+* **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. Since 6.5.0 every kind of portions is read as decimals and spread with integers by `Money.Rounding.spread_decimal/5`, so the law covers them all.
 
 ### Cost and code changes
 
@@ -160,7 +160,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **Arithmetic** — over `Money.Arithmetic`, which reads no process state. A1: `add/2`, `sub/2` and `mult/2` are exact (the result's value is the exact sum, difference or product of the operands' values); A2: two currencies always give `{:error, …}`; A3: `div/2`'s quotient is within half a unit in its 34th digit of the exact quotient.
 
-* **`put_fraction/2`** — rewritten for 6.4.1 in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), so P1 is now provable: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`. Proven 2026-12-16.
+* **`put_fraction/2`** — rewritten for 6.5.0 in integer arithmetic (keep the integer part, set exactly `d` fraction digits, refuse `upto ≥ 10^d`), so P1 is now provable: the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`. Proven 2026-12-16.
 
 ## Limits that bite Money
 
@@ -231,7 +231,7 @@ The spike set this up on this branch, following Localize:
 
 * [x] **Prove S5 over `spread_decimal/5`** — `spread_decimal_spreads/7` in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SpreadingLemmas.lean`: for every finite amount with exponent up to 6144, every non-empty list of finite decimal portions with exponents -6176 to 6144 whose exact sum is not zero, and valid digits, increment and mode, the result is `{:ok, shares}` with one share for each portion, each a non-negative multiple of the increment at `-digits` with a sign of one, adding up exactly to `round_decimal/4`'s result. 2026-12-16, branch `formal-verification`.
 
-* [x] **Spread exactly in `spread/3`** — `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes the shares with integers, so cash shares add up and wide amounts and number portions spread evenly. 2026-12-16, branch `formal-verification`, for 6.4.1.
+* [x] **Spread exactly in `spread/3`** — `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes the shares with integers, so cash shares add up and wide amounts and number portions spread evenly. 2026-12-16, branch `formal-verification`, for 6.5.0.
 
 * [x] **Prove S1 to S4 over `split_decimal/5`** — in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SplittingLemmas.lean`: `split_decimal_conserves/7` (S1), `split_decimal_shaped/7` (S2) and `split_decimal_bounded/7` (S3) for every finite amount with exponent -6176 to 6144, parts, digits, increment and mode, which also gives S4's `{:ok, {share, remainder}}`; `split_decimal_refuses_exponents/7` and `split_decimal_refuses_parts/7` the S4 errors. `split_decimal_eval` shows the share is always the truncated quotient. 2026-12-16, branch `formal-verification`; restated the same day over `split_decimal/4`, which takes no mode (laws of arity 6).
 
@@ -245,25 +245,25 @@ The spike set this up on this branch, following Localize:
 
 * [x] **Extract the pure rounding core** — `Money.Rounding.round_decimal/4` rounds a decimal to digits, an increment and a mode with integers, returning `{:error, atom}`; `Money.round/2` resolves the currency and options and builds the messages. 2026-12-15, branch `formal-verification`.
 
-* [x] **Decide Money's Decimal context** — `Money.Arithmetic` makes `add/2`, `sub/2` and `mult/2` exact and `div/2` 34 digits with banker's rounding, independent of the caller's context; exponents outside -6176 to 6144 are errors. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Decide Money's Decimal context** — `Money.Arithmetic` makes `add/2`, `sub/2` and `mult/2` exact and `div/2` 34 digits with banker's rounding, independent of the caller's context; exponents outside -6176 to 6144 are errors. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Validate `spread/3`'s portions** — a count below 1, an empty list, portions summing to zero, mixed or non-numeric portions, monies in more than one currency and an amount that is not a money return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Validate `spread/3`'s portions** — a count below 1, an empty list, portions summing to zero, mixed or non-numeric portions, monies in more than one currency and an amount that is not a money return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Return `spread/3`'s rounding and arithmetic errors** — an invalid option for `round/2` or a trap in the caller's context returns `{:error, …}` for every kind of portions. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Return `spread/3`'s rounding and arithmetic errors** — an invalid option for `round/2` or a trap in the caller's context returns `{:error, …}` for every kind of portions. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Fix the `add/2`, `sub/2` and `mult/2` totality defects** — a value that is not a money, a non-`Decimal` amount and an operation Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Fix the `add/2`, `sub/2` and `mult/2` totality defects** — a value that is not a money, a non-`Decimal` amount and an operation Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part and sign kept, errors for an invalid fraction or amount. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Rewrite `put_fraction/2`** — integer arithmetic for any number of digits, the integer part and sign kept, errors for an invalid fraction or amount. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Fix the `div/2` totality defect** — a zero divisor, a value that is not a money, a non-`Decimal` amount and a division Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Fix the `div/2` totality defect** — a zero divisor, a value that is not a money, a non-`Decimal` amount and a division Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Fix the `round/2` totality defects** — invalid options, out-of-range digits and exponents, infinite amounts and values that are not a money return `{:error, …}`; rounding uses integers alone. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Fix the `round/2` totality defects** — invalid options, out-of-range digits and exponents, infinite amounts and values that are not a money return `{:error, …}`; rounding uses integers alone. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Fix the `split/3` long-amount defect** — `split/3` rounds the exact quotient through `Money.Rounding.split_decimal/5`, so an amount of 33 or more digits keeps a remainder of its sign, and an exponent outside -6176 to 6144 returns an error where it raised. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Fix the `split/3` long-amount defect** — `split/3` rounds the exact quotient through `Money.Rounding.split_decimal/5`, so an amount of 33 or more digits keeps a remainder of its sign, and an exponent outside -6176 to 6144 returns an error where it raised. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Fix the `split/3` defects** — the remainder takes the money's sign, and parts that are not a positive integer, an unknown currency or an invalid option return `{:error, …}`; checked exhaustively in `test/split_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Fix the `split/3` defects** — the remainder takes the money's sign, and parts that are not a positive integer, an unknown currency or an invalid option return `{:error, …}`; checked exhaustively in `test/split_test.exs`. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
-* [x] **Fix the cash rounding double rounding** — Kip chose the nearest multiple to the amount as given, so R3 is a law; `Money.round/2` rounds once with integer arithmetic, checked exhaustively against an exact reference in `test/money_test.exs` and `test/custom_currency_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
+* [x] **Fix the cash rounding double rounding** — Kip chose the nearest multiple to the amount as given, so R3 is a law; `Money.round/2` rounds once with integer arithmetic, checked exhaustively against an exact reference in `test/money_test.exs` and `test/custom_currency_test.exs`. 2026-12-15, branch `formal-verification`, for 6.5.0.
 
 * [x] **Add the `laws` CI job** — on the lint toolchain, Elan from `lean-toolchain` through `leanprover/lean-action`, `deps` and `_build` cached under a key naming Lean, Elixir and OTP. 2026-12-15, branch `formal-verification`.
 
