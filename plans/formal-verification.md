@@ -193,9 +193,9 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
-* [ ] **Prove A2 for `Money.Arithmetic`** — two currencies always give `{:error, …}`. Blocked on Lynx: `Money.add/2` builds its different-currency message with `inspect/1`, and Lynx does not support cycles between modules, while `Kernel.inspect/1` reaches `Inspect`, `Macro`, `Access` and `IO.ANSI`, which all call back into `Kernel`.
-
 ### Done
+
+* [x] **Prove A2 for `Money.Arithmetic`** — `Money.add/2` and `Money.sub/2` now call `Money.Arithmetic.add_money/2` and `sub_money/2`, which check the currencies and return errors as data, so the messages built with `inspect/1` stay out of the law. Law `arithmetic_refuses_currencies/6`: two monies whose currencies differ (`!=`) give `{:error, {:different_currencies, left, right}}` from both, whatever their amounts and format options. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove valid options succeed** — `rounding_terms_succeeds/3`: on a currency for which `currency_shaped?/1` holds, any valid `:currency_digits` choice and rounding mode give rounding terms, never an error; with `rounding_terms_total/2` and the data test over CLDR, R1 covers the options. 2026-12-16, branch `formal-verification`.
 

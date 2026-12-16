@@ -1219,40 +1219,11 @@ defmodule Money do
   @spec add(money_1 :: Money.t(), money_2 :: Money.t()) ::
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def add(
-        %Money{currency: same_currency, amount: %Decimal{} = amount_a},
-        %Money{currency: same_currency, amount: %Decimal{} = amount_b} = money_b
-      ) do
-    with {:ok, sum} <-
-           calculate(
-             &Money.Arithmetic.add/2,
-             &Decimal.add/2,
-             amount_a,
-             amount_b,
-             "Cannot add monies"
-           ) do
-      {:ok, %{money_b | amount: sum}}
-    end
-  end
-
-  def add(%Money{currency: code_a}, %Money{currency: code_b}) when code_a != code_b do
-    {
-      :error,
-      {
-        ArgumentError,
-        "Cannot add monies with different currencies. " <>
-          "Received #{inspect(code_a)} and #{inspect(code_b)}."
-      }
-    }
-  end
-
-  def add(%Money{} = money_a, %Money{} = money_b) do
-    {:error,
-     {Money.InvalidAmountError, "Cannot add amount #{inspect(invalid_amount(money_a, money_b))}"}}
-  end
-
   def add(money_a, money_b) do
-    {:error, {Money.Invalid, "Cannot add #{inspect(money_a)} and #{inspect(money_b)}"}}
+    case Money.Arithmetic.add_money(money_a, money_b) do
+      {:ok, sum} -> {:ok, sum}
+      {:error, reason} -> money_error(:add, reason, money_a, money_b)
+    end
   end
 
   @doc """
@@ -1316,37 +1287,75 @@ defmodule Money do
   @spec sub(money_1 :: Money.t(), money_2 :: Money.t()) ::
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def sub(
-        %Money{currency: same_currency, amount: %Decimal{} = amount_a},
-        %Money{currency: same_currency, amount: %Decimal{} = amount_b} = money_b
-      ) do
-    with {:ok, difference} <-
-           calculate(
-             &Money.Arithmetic.sub/2,
-             &Decimal.sub/2,
-             amount_a,
-             amount_b,
-             "Cannot subtract monies"
-           ) do
-      {:ok, %{money_b | amount: difference}}
+  def sub(money_a, money_b) do
+    case Money.Arithmetic.sub_money(money_a, money_b) do
+      {:ok, difference} -> {:ok, difference}
+      {:error, reason} -> money_error(:sub, reason, money_a, money_b)
     end
   end
 
-  def sub(%Money{currency: code_a}, %Money{currency: code_b}) when code_a != code_b do
+  # `Money.Arithmetic.add_money/2` and `sub_money/2` check the currencies
+  # and return their errors as data: here they become messages, and an
+  # amount that is NaN or infinite is added or subtracted with Decimal.
+  defp money_error(operation, :special_amount, money_a, %Money{} = money_b) do
+    decimal = decimal_operation(operation)
+
+    with {:ok, result} <-
+           decimal_result(fn -> decimal.(money_a.amount, money_b.amount) end, monies(operation)) do
+      {:ok, %{money_b | amount: result}}
+    end
+  end
+
+  defp money_error(:add, {:different_currencies, code_a, code_b}, _money_a, _money_b) do
+    {:error,
+     {ArgumentError,
+      "Cannot add monies with different currencies. " <>
+        "Received #{inspect(code_a)} and #{inspect(code_b)}."}}
+  end
+
+  defp money_error(:sub, {:different_currencies, code_a, code_b}, _money_a, _money_b) do
     {:error,
      {ArgumentError,
       "Cannot subtract two monies with different currencies. " <>
         "Received #{inspect(code_a)} and #{inspect(code_b)}."}}
   end
 
-  def sub(%Money{} = money_a, %Money{} = money_b) do
+  defp money_error(operation, :invalid_amount, money_a, money_b) do
     {:error,
      {Money.InvalidAmountError,
-      "Cannot subtract amount #{inspect(invalid_amount(money_a, money_b))}"}}
+      "Cannot #{verb(operation)} amount #{inspect(invalid_amount(money_a, money_b))}"}}
   end
 
-  def sub(money_a, money_b) do
+  defp money_error(:add, :not_money, money_a, money_b) do
+    {:error, {Money.Invalid, "Cannot add #{inspect(money_a)} and #{inspect(money_b)}"}}
+  end
+
+  defp money_error(:sub, :not_money, money_a, money_b) do
     {:error, {Money.Invalid, "Cannot subtract #{inspect(money_b)} from #{inspect(money_a)}"}}
+  end
+
+  defp money_error(operation, reason, _money_a, _money_b) do
+    {:error, {ArgumentError, "#{monies(operation)}: #{arithmetic_reason(reason)}"}}
+  end
+
+  defp decimal_operation(:add) do
+    &Decimal.add/2
+  end
+
+  defp decimal_operation(:sub) do
+    &Decimal.sub/2
+  end
+
+  defp verb(:add) do
+    "add"
+  end
+
+  defp verb(:sub) do
+    "subtract"
+  end
+
+  defp monies(operation) do
+    "Cannot #{verb(operation)} monies"
   end
 
   @doc """

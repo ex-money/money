@@ -33,6 +33,14 @@ defmodule Money.Arithmetic do
   @typedoc "The reason an operation returns an error."
   @type reason :: :not_finite | :exponent_out_of_range | :division_by_zero
 
+  @typedoc "The reason `add_money/2` or `sub_money/2` returns an error."
+  @type money_reason ::
+          reason()
+          | :special_amount
+          | :invalid_amount
+          | :not_money
+          | {:different_currencies, term(), term()}
+
   @doc """
   Adds two decimals exactly.
 
@@ -90,6 +98,32 @@ defmodule Money.Arithmetic do
   @spec sub(Decimal.t(), Decimal.t()) :: {:ok, Decimal.t()} | {:error, reason()}
   def sub(%Decimal{} = left, %Decimal{sign: sign, coef: coef, exp: exp}) do
     add(left, %Decimal{sign: -sign, coef: coef, exp: exp})
+  end
+
+  @doc false
+  # Adds two monies of one currency exactly. Two currencies are always
+  # refused (A2). An amount that is NaN or infinite gives
+  # `:special_amount`, which `Money.add/2` adds with Decimal, and errors
+  # are data, which `Money.add/2` turns into messages.
+  @spec add_money(term(), term()) :: {:ok, Money.t()} | {:error, money_reason()}
+  def add_money(left, right) do
+    with {:ok, {currency, left_amount, right_amount, format_options}} <-
+           money_operands(left, right),
+         {:ok, sum} <- add(left_amount, right_amount) do
+      {:ok, %Money{currency: currency, amount: sum, format_options: format_options}}
+    end
+  end
+
+  @doc false
+  # Subtracts one money from another of the same currency exactly, as
+  # `add_money/2` adds.
+  @spec sub_money(term(), term()) :: {:ok, Money.t()} | {:error, money_reason()}
+  def sub_money(left, right) do
+    with {:ok, {currency, left_amount, right_amount, format_options}} <-
+           money_operands(left, right),
+         {:ok, difference} <- sub(left_amount, right_amount) do
+      {:ok, %Money{currency: currency, amount: difference, format_options: format_options}}
+    end
   end
 
   @doc """
@@ -313,6 +347,40 @@ defmodule Money.Arithmetic do
 
   defp digit_count(integer) do
     length(Integer.digits(integer))
+  end
+
+  # The currency and the amounts of two monies, and the format options of
+  # the second, which the result keeps. Two currencies are refused first,
+  # whatever the amounts.
+  defp money_operands(%Money{currency: left}, %Money{currency: right}) when left != right do
+    {:error, {:different_currencies, left, right}}
+  end
+
+  defp money_operands(
+         %Money{currency: currency, amount: %Decimal{coef: left_coef} = left},
+         %Money{
+           currency: currency,
+           amount: %Decimal{coef: right_coef} = right,
+           format_options: format_options
+         }
+       )
+       when is_integer(left_coef) and is_integer(right_coef) do
+    {:ok, {currency, left, right, format_options}}
+  end
+
+  defp money_operands(
+         %Money{currency: currency, amount: %Decimal{}},
+         %Money{currency: currency, amount: %Decimal{}}
+       ) do
+    {:error, :special_amount}
+  end
+
+  defp money_operands(%Money{}, %Money{}) do
+    {:error, :invalid_amount}
+  end
+
+  defp money_operands(_left, _right) do
+    {:error, :not_money}
   end
 
   defp check_operand(%Decimal{sign: sign, coef: coef, exp: exp})

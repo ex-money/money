@@ -144,4 +144,31 @@ defmodule Money.ArithmeticTest do
                {:error, :division_by_zero}
     end
   end
+
+  test "add_money/2 and sub_money/2 refuse two currencies and return errors as data" do
+    usd = Money.new(:USD, "1.25")
+    cad = Money.new(:CAD, "0.50")
+
+    assert Money.Arithmetic.add_money(usd, cad) == {:error, {:different_currencies, :USD, :CAD}}
+    assert Money.Arithmetic.sub_money(cad, usd) == {:error, {:different_currencies, :CAD, :USD}}
+
+    assert Money.Arithmetic.add_money(usd, %Money{currency: :USD, amount: 1}) ==
+             {:error, :invalid_amount}
+
+    assert Money.Arithmetic.add_money(usd, :not_money) == {:error, :not_money}
+
+    assert Money.Arithmetic.sub_money(usd, %Money{currency: :USD, amount: Decimal.new("NaN")}) ==
+             {:error, :special_amount}
+  end
+
+  test "add_money/2 and sub_money/2 are exact and keep the second money's format options" do
+    left = Money.new(:USD, "1.25")
+    right = Money.new(:USD, "0.5", fractional_digits: 4)
+
+    assert Money.Arithmetic.add_money(left, right) ==
+             {:ok, %Money{right | amount: Decimal.new("1.75")}}
+
+    assert Money.Arithmetic.sub_money(left, right) ==
+             {:ok, %Money{right | amount: Decimal.new("0.75")}}
+  end
 end

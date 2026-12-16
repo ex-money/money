@@ -221,6 +221,11 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  # A2: a money of any currency, amount and format options.
+  def money(currency, amount, format_options) do
+    %Money{currency: currency, amount: amount, format_options: format_options}
+  end
+
   # R1 over options: a valid `:currency_digits` choice.
   def choice?(choice) do
     choice in [:iso, :accounting, :cash, nil] or
@@ -1558,6 +1563,42 @@ defmodule Money.RoundingLawsTest do
 
     # A3: `Money.Arithmetic.div/2` rounds the quotient to 34 digits, within
     # half a unit in its last place.
+    # A2: two monies of different currencies are never added or
+    # subtracted, whatever their amounts and format options.
+    law arithmetic_refuses_currencies(
+          left_currency,
+          left_amount,
+          left_options,
+          right_currency,
+          right_amount,
+          right_options
+        ),
+        requires: left_currency != right_currency,
+        ensures:
+          Arithmetic.add_money(
+            money(left_currency, left_amount, left_options),
+            money(right_currency, right_amount, right_options)
+          ) == {:error, {:different_currencies, left_currency, right_currency}} and
+            Arithmetic.sub_money(
+              money(left_currency, left_amount, left_options),
+              money(right_currency, right_amount, right_options)
+            ) == {:error, {:different_currencies, left_currency, right_currency}},
+        proof: ~LEAN"""
+        have unequal : Erlang.erlang.«/=/2» left_currency right_currency = .ok Lynx.Term.true := by
+          simpa [«arithmetic_refuses_currencies:requires/6»] using requires
+        have operands : Arithmetic.«money_operands/2»
+            (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", left_currency),
+              (.atom "amount", left_amount), (.atom "format_options", left_options)])
+            (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", right_currency),
+              (.atom "amount", right_amount), (.atom "format_options", right_options)]) =
+            .ok (.tuple #[.atom "error",
+              .tuple #[.atom "different_currencies", left_currency, right_currency]]) := by
+          unfold Arithmetic.«money_operands/2»
+          simp [Lynx.Term.getMapKeys, unequal]
+        simp [«arithmetic_refuses_currencies:ensures/6», Arithmetic.«add_money/2»,
+          Arithmetic.«sub_money/2», «money/3», operands]
+        """
+
     law arithmetic_div_half_unit(left, right),
       requires: operand?(left) and operand?(right) and elem(right, 1) > 0,
       ensures: divides?(Arithmetic.div(operand_decimal(left), operand_decimal(right)), left, right),
