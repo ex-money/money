@@ -197,8 +197,6 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
-* [ ] **Prove S5's errors** — that `spread_decimal/5` returns `{:error, :zero_portions}` for portions whose exact sum is zero and `{:error, :exponent_out_of_range}` for a portion's exponent outside -6176 to 6144.
-
 * [ ] **Fix `to_integer_exp/2` beyond 34 digits** — it scales the amount through the Decimal context; see "Defects found while surveying".
 
 * [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
@@ -206,6 +204,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove S5's errors** — `spread_decimal_refuses_zero_sums/7` (`{:error, :zero_portions}` for valid portions whose exact sum is zero), `spread_decimal_refuses_no_portions/6` (`{:error, :invalid_arguments}` for `[]`) and `spread_decimal_refuses_exponents/11` (`{:error, :exponent_out_of_range}` for valid portions, then a finite decimal with an exponent outside -6176 to 6144, then any portions). 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove S5 over `spread_decimal/5`** — `spread_decimal_spreads/7` in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SpreadingLemmas.lean`: for every finite amount with exponent up to 6144, every non-empty list of finite decimal portions with exponents -6176 to 6144 whose exact sum is not zero, and valid digits, increment and mode, the result is `{:ok, shares}` with one share for each portion, each a non-negative multiple of the increment at `-digits` with a sign of one, adding up exactly to `round_decimal/4`'s result. 2026-12-16, branch `formal-verification`.
 

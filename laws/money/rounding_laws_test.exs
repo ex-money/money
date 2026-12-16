@@ -332,6 +332,23 @@ defmodule Money.RoundingLawsTest do
     0
   end
 
+  # S5: the first list followed by the second.
+  def concat([head | rest], tail) do
+    [head | concat(rest, tail)]
+  end
+
+  def concat(_list, tail) do
+    tail
+  end
+
+  def zero_error?({:error, :zero_portions}) do
+    true
+  end
+
+  def zero_error?(_result) do
+    false
+  end
+
   laws "rounding" do
     postlude ["rounding_lemmas"]
 
@@ -765,5 +782,123 @@ defmodule Money.RoundingLawsTest do
           simp [«spread_decimal_spreads:ensures/7», decimal_eval, spread, rounded, holds]
       · simp at chosen
       """
+
+    # S5: portions whose exact sum is zero return an error.
+    law spread_decimal_refuses_zero_sums(sign, coef, exp, portions, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp <= 6144 and
+          match?([_ | _], portions) and portions?(portions) and portion_sum(portions) == 0 and
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+          mode?(mode),
+      ensures:
+        zero_error?(
+          Rounding.spread_decimal(decimal(sign, coef, exp), portions, digits, increment, mode)
+        ),
+      proof: ~LEAN"""
+      simp only [«spread_decimal_refuses_zero_sums:requires/7», Lynx.Term.true] at requires
+      rw [Lynx.Except.bind_eq_ok] at requires
+      obtain ⟨first, conditions, rest⟩ := requires
+      simp only [Lynx.Except.andAlso_eq_true] at rest
+      obtain ⟨⟨⟨⟨⟨⟨chosen, summed⟩, di⟩, dn⟩, ii⟩, ip⟩, moded⟩ := rest
+      split at chosen
+      · simp at chosen
+      · simp only [Lynx.Except.andAlso_eq_true] at conditions
+        obtain ⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, eb⟩, consed⟩ := conditions
+        obtain ⟨c, rfl⟩ := integer_of ci
+        obtain ⟨e, rfl⟩ := integer_of ei
+        obtain ⟨d, rfl⟩ := integer_of di
+        obtain ⟨i, rfl⟩ := integer_of ii
+        obtain ⟨m, rfl, named⟩ := mode_of moded
+        obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+          rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+        obtain ⟨qs, rfl, valid⟩ := portions_of _ chosen
+        cases qs with
+        | nil => simp [portionTerms] at consed
+        | cons q qs =>
+          rw [portion_sum_eval _ valid] at summed
+          have total : ((q :: qs).map (scaleOf (-6176))).sum = 0 := by simpa using summed
+          have spread := spread_decimal_zero_eval m named s c e d i sign_one (ge_of cn) (le_of eb)
+            (ge_of dn) (gt_of ip) q qs valid (spread_zero q qs valid total)
+          simp [«spread_decimal_refuses_zero_sums:ensures/7», decimal_eval, spread, «zero_error?/1»]
+      · simp at chosen
+      """
+
+    # S5: no portions return an error.
+    law spread_decimal_refuses_no_portions(sign, coef, exp, digits, increment, mode),
+      requires: sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp),
+      ensures:
+        invalid_error?(
+          Rounding.spread_decimal(decimal(sign, coef, exp), [], digits, increment, mode)
+        ),
+      proof: ~LEAN"""
+      simp only [«spread_decimal_refuses_no_portions:requires/6», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨signed, ci⟩, cn⟩, ei⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨s, rfl, -⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have keys_coef := decimal_keys_coef s c e
+      simp [«spread_decimal_refuses_no_portions:ensures/6», decimal_eval, «invalid_error?/1»,
+        Rounding.«spread_decimal/5», keys_coef]
+      """
+
+    # S5: a portion's exponent outside -6176 to 6144 returns an error, for
+    # a finite amount and valid arguments: valid portions, then a finite
+    # decimal with an exponent outside the range, then any portions.
+    law spread_decimal_refuses_exponents(
+          sign,
+          coef,
+          exp,
+          before,
+          portion_sign,
+          portion_coef,
+          portion_exp,
+          rest,
+          digits,
+          increment,
+          mode
+        ),
+        requires:
+          sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp <= 6144 and
+            portions?(before) and portion_sign in [1, -1] and is_integer(portion_coef) and
+            portion_coef >= 0 and is_integer(portion_exp) and
+            (portion_exp < -6176 or portion_exp > 6144) and is_integer(digits) and digits >= 0 and
+            is_integer(increment) and increment > 0 and mode?(mode),
+        ensures:
+          exponent_error?(
+            Rounding.spread_decimal(
+              decimal(sign, coef, exp),
+              concat(before, [decimal(portion_sign, portion_coef, portion_exp) | rest]),
+              digits,
+              increment,
+              mode
+            )
+          ),
+        proof: ~LEAN"""
+        simp only [«spread_decimal_refuses_exponents:requires/11», Lynx.Term.true,
+          Lynx.Except.andAlso_eq_true, Lynx.Except.orElse_eq_true] at requires
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, eb⟩, chosen⟩, bad_signed⟩, bci⟩, bcn⟩, bei⟩,
+          outside⟩, di⟩, dn⟩, ii⟩, ip⟩, moded⟩ := requires
+        obtain ⟨c, rfl⟩ := integer_of ci
+        obtain ⟨e, rfl⟩ := integer_of ei
+        obtain ⟨bc, rfl⟩ := integer_of bci
+        obtain ⟨be, rfl⟩ := integer_of bei
+        obtain ⟨d, rfl⟩ := integer_of di
+        obtain ⟨i, rfl⟩ := integer_of ii
+        obtain ⟨m, rfl, named⟩ := mode_of moded
+        obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+          rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+        obtain ⟨bs, rfl, bad_one⟩ : ∃ s : Int, portion_sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+          rcases sign_of bad_signed with h | h <;> exact ⟨_, h, by simp⟩
+        have range : be < -6176 ∨ 6144 < be := by
+          simp at outside
+          omega
+        obtain ⟨qs, rfl, valid⟩ := portions_of _ chosen
+        have refused := spread_decimal_refuses m named s c e d i sign_one (ge_of cn) (le_of eb)
+          (ge_of dn) (gt_of ip) bs bc be bad_one (ge_of bcn) range rest qs valid
+        simp [«spread_decimal_refuses_exponents:ensures/11», decimal_eval, concat_eval, refused,
+          «exponent_error?/1»]
+        """
   end
 end

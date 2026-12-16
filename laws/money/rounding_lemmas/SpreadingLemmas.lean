@@ -412,4 +412,102 @@ theorem spread_holds (mode : String) (s c e d i : Int) (positive : 0 < i) (q : P
     simp [Term.getMapKeys]
   simp [«spread?/5», keys, same, shaped, total, summed, exact]
 
+/-! The errors of `spread_decimal/5`. -/
+
+/-- Portions whose exact sum is zero sum to zero at their lowest exponent. -/
+theorem spread_zero (q : Portion) (qs : List Portion) (valid : ∀ p ∈ q :: qs, p.valid)
+    (summed : ((q :: qs).map (scaleOf (-6176))).sum = 0) :
+    ((q :: qs).map (scaleOf (lowestOf (q :: qs) 6144))).sum = 0 := by
+  have low := lowest_ge (q :: qs) 6144 valid (by omega)
+  have scaled := scale_sum (lowestOf (q :: qs) 6144) low (q :: qs) (lowest_le_exp _ _)
+  have power : (10 : Int) ^ (lowestOf (q :: qs) 6144 + 6176).toNat ≠ 0 :=
+    Int.ne_of_gt (Int.pow_pos (by omega))
+  rw [summed] at scaled
+  rcases Int.mul_eq_zero.mp scaled.symm with zero | zero
+  · exact zero
+  · exact absurd zero power
+
+/-- `spread_decimal/5` on valid portions whose sum is zero. -/
+theorem spread_decimal_zero_eval (mode : String) (named : mode ∈ modes) (s c e d i : Int)
+    (signed : s = 1 ∨ s = -1) (nonneg : 0 ≤ c) (bounded : e ≤ 6144) (digits : 0 ≤ d)
+    (positive : 0 < i) (q : Portion) (qs : List Portion) (valid : ∀ p ∈ q :: qs, p.valid)
+    (zero : ((q :: qs).map (scaleOf (lowestOf (q :: qs) 6144))).sum = 0) :
+    «spread_decimal/5» (decimalTerm s c e) (portionTerms (q :: qs)) (.integer d) (.integer i)
+        (.atom mode) = .ok (.tuple #[.atom "error", .atom "zero_portions"]) := by
+  have rounded := round_decimal_eval mode named s c e d i signed nonneg bounded digits positive
+  have lowest := lowest_eval (q :: qs) 6144 valid
+  have scaled := scale_eval (q :: qs) (lowestOf (q :: qs) 6144)
+    (fun p member => ⟨valid p member, lowest_le_exp _ _ p member⟩)
+  simp only [List.map_cons, ints] at scaled
+  have total := priors_total (qs.map (scaleOf (lowestOf (q :: qs) 6144)))
+    (scaleOf (lowestOf (q :: qs) 6144) q) []
+  have sums := prior_sums_eval (qs.map (scaleOf (lowestOf (q :: qs) 6144)))
+    (scaleOf (lowestOf (q :: qs) 6144) q) []
+  simp only [ints, List.map_nil, List.map_map] at sums
+  simp only [List.map_cons, List.sum_cons] at zero
+  have whole : (priorsOf (qs.map (scaleOf (lowestOf (q :: qs) 6144)))
+      (scaleOf (lowestOf (q :: qs) 6144) q) []).1 = 0 := by omega
+  rw [whole] at sums
+  simp only [portionTerms, List.map_cons] at lowest scaled ⊢
+  simp [«spread_decimal/5», decimal_keys_coef, rounded, lowest, scaled, sums, «prior_sums/1»,
+    «spread_total/6»]
+
+/-- The terms of a list of portions followed by a tail. -/
+def appendTerms (qs : List Portion) (tail : Term) : Term := qs.foldr (fun q rest => .cons q.1 rest) tail
+
+theorem concat_eval : ∀ (qs : List Portion) (tail : Term),
+    «concat/2» (portionTerms qs) tail = .ok (appendTerms qs tail)
+  | [], tail => by simp [portionTerms, «concat/2», appendTerms]
+  | q :: qs, tail => by
+    have rest := concat_eval qs tail
+    simp only [portionTerms, appendTerms] at rest
+    simp [portionTerms, «concat/2», appendTerms, rest]
+
+/-- `lowest_exponent/2` refuses valid portions followed by a finite decimal with an
+exponent outside -6176 to 6144. -/
+theorem lowest_refuses (bs bc be : Int) (signed : bs = 1 ∨ bs = -1) (nonneg : 0 ≤ bc)
+    (outside : be < -6176 ∨ 6144 < be) (after : Term) :
+    ∀ (qs : List Portion) (lo : Int), (∀ q ∈ qs, q.valid) →
+    «lowest_exponent/2» (appendTerms qs (.cons (decimalTerm bs bc be) after)) (.integer lo) =
+      .ok (.tuple #[.atom "error", .atom "exponent_out_of_range"])
+  | [], lo, _ => by
+    have keys := decimal_keys_all bs bc be
+    have strict : Erlang.erlang.«=:=/2» (.atom "false") (.atom "true") = .ok (.atom "false") := by
+      simp [Erlang.erlang.«=:=/2», Term.false]
+    rcases outside with small | large
+    · have below : ¬ (-6176 ≤ be) := by omega
+      rcases signed with rfl | rfl <;>
+        simp [appendTerms, «lowest_exponent/2», keys, nonneg, below, strict]
+    · have above : ¬ (be ≤ 6144) := by omega
+      have low : -6176 ≤ be := by omega
+      rcases signed with rfl | rfl <;>
+        simp [appendTerms, «lowest_exponent/2», keys, nonneg, above, low, strict]
+  | (x, s, c, e) :: qs, lo, valid => by
+    obtain ⟨keys, signed', nonneg', low, high⟩ := valid (x, s, c, e) (by simp)
+    have rest := lowest_refuses bs bc be signed nonneg outside after qs (min e lo)
+      (fun q member => valid q (by simp [member]))
+    simp only [appendTerms] at rest
+    rcases signed' with rfl | rfl <;>
+      simp [appendTerms, «lowest_exponent/2», keys, nonneg', low, high, rest]
+
+/-- `spread_decimal/5` refuses valid portions followed by a finite decimal with an
+exponent outside -6176 to 6144, for a finite amount and valid arguments. -/
+theorem spread_decimal_refuses (mode : String) (named : mode ∈ modes) (s c e d i : Int)
+    (signed : s = 1 ∨ s = -1) (nonneg : 0 ≤ c) (bounded : e ≤ 6144) (digits : 0 ≤ d)
+    (positive : 0 < i) (bs bc be : Int) (bad_signed : bs = 1 ∨ bs = -1) (bad_nonneg : 0 ≤ bc)
+    (outside : be < -6176 ∨ 6144 < be) (after : Term) (qs : List Portion)
+    (valid : ∀ q ∈ qs, q.valid) :
+    «spread_decimal/5» (decimalTerm s c e) (appendTerms qs (.cons (decimalTerm bs bc be) after))
+        (.integer d) (.integer i) (.atom mode) =
+      .ok (.tuple #[.atom "error", .atom "exponent_out_of_range"]) := by
+  have rounded := round_decimal_eval mode named s c e d i signed nonneg bounded digits positive
+  have refused := lowest_refuses bs bc be bad_signed bad_nonneg outside after qs 6144 valid
+  cases qs with
+  | nil =>
+    simp only [appendTerms, List.foldr_nil] at refused ⊢
+    simp [«spread_decimal/5», decimal_keys_coef, rounded, refused]
+  | cons q qs =>
+    simp only [appendTerms, List.foldr_cons] at refused ⊢
+    simp [«spread_decimal/5», decimal_keys_coef, rounded, refused]
+
 end Elixir.Money.RoundingLawsTest
