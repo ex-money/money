@@ -11,10 +11,11 @@ defmodule Money.RoundingLawsTest do
   # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
   # core of `Money.put_fraction/2`: P1; for `Money.Arithmetic.add/2`,
   # `sub/2` and `mult/2`: A1; for `add_money/2` and `sub_money/2`: A2; for
-  # `compare_money/2`: C1 and C2; and for `Money.Arithmetic.div/2`: A3. The
-  # lemmas they use are in `rounding_lemmas/`: `RoundingLemmas.lean`,
-  # `SplittingLemmas.lean`, `SpreadingLemmas.lean`, `IntegerLemmas.lean`,
-  # `FractionLemmas.lean` and `DivisionLemmas.lean`.
+  # `compare_money/2`: C1 and C2; for `sum_money/1`: M1 and M2; and for
+  # `Money.Arithmetic.div/2`: A3. The lemmas they use are in
+  # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
+  # `SpreadingLemmas.lean`, `IntegerLemmas.lean`, `FractionLemmas.lean`,
+  # `DivisionLemmas.lean` and `SumLemmas.lean`.
 
   alias Money.Arithmetic
   alias Money.Rounding
@@ -580,6 +581,80 @@ defmodule Money.RoundingLawsTest do
 
   def integer_order(_left, _right) do
     :eq
+  end
+
+  # M1 and M2: a list of entries, each a finite amount with an exponent in
+  # range, as `operand?/1` accepts, and format options.
+  def entries?([{sign, coef, exp, _options} | rest]) do
+    operand?({sign, coef, exp}) and entries?(rest)
+  end
+
+  def entries?([]) do
+    true
+  end
+
+  def entries?(_entries) do
+    false
+  end
+
+  # M1 and M2: the monies of one currency the entries describe.
+  def monies(currency, [{sign, coef, exp, options} | rest]) do
+    [money(currency, decimal(sign, coef, exp), options) | monies(currency, rest)]
+  end
+
+  def monies(_currency, _entries) do
+    []
+  end
+
+  # M1: the lowest exponent of the entries and `lowest`.
+  def entries_lowest([{_sign, _coef, exp, _options} | rest], lowest) do
+    entries_lowest(rest, min(exp, lowest))
+  end
+
+  def entries_lowest(_entries, lowest) do
+    lowest
+  end
+
+  # M1: the exact sum of the entries, as an integer number of `10 ^ lowest`.
+  def entries_sum([{sign, coef, exp, _options} | rest], lowest) do
+    value_at(sign, coef, exp, lowest) + entries_sum(rest, lowest)
+  end
+
+  def entries_sum(_entries, _lowest) do
+    0
+  end
+
+  # M1: the format options of the last entry, or `options` for none.
+  def last_options([{_sign, _coef, _exp, options} | rest], _options) do
+    last_options(rest, options)
+  end
+
+  def last_options(_entries, options) do
+    options
+  end
+
+  # M1: a money of the currency at the entries' lowest exponent whose value
+  # is their exact sum, with the last entry's format options.
+  def summed?(
+        {:ok,
+         %Money{
+           currency: summed_currency,
+           amount: %Decimal{sign: sign, coef: coef, exp: exp},
+           format_options: options
+         }},
+        currency,
+        [{_sign, _coef, first_exp, first_options} | _rest] = entries
+      )
+      when is_integer(coef) do
+    lowest = entries_lowest(entries, first_exp)
+
+    summed_currency === currency and exp == lowest and sign in [1, -1] and
+      sign * coef == entries_sum(entries, lowest) and
+      options === last_options(entries, first_options)
+  end
+
+  def summed?(_result, _currency, _entries) do
+    false
   end
 
   laws "rounding" do
@@ -1654,6 +1729,80 @@ defmodule Money.RoundingLawsTest do
         simp [«comparison_refuses_currencies:ensures/6», Arithmetic.«compare_money/2», «money/3»,
           operands]
         """
+
+    # M1: a non-empty list of monies of one currency, with finite amounts
+    # in range, sums exactly at the lowest exponent, with the last money's
+    # format options.
+    law sum_money_exact(currency, entries),
+      requires: match?([_ | _], entries) and entries?(entries),
+      ensures: summed?(Arithmetic.sum_money(monies(currency, entries)), currency, entries),
+      proof: ~LEAN"""
+      cases entries <;> simp [«sum_money_exact:requires/2»] at requires
+      obtain ⟨xs, same, valid⟩ := entries_of _ requires
+      cases xs with
+      | nil => simp [entriesTerm] at same
+      | cons x xs =>
+        simp only [entriesTerm, Lynx.Term.cons.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        obtain ⟨t', k', signed', nonneg', value, core⟩ := sum_money_eval currency x xs valid
+        have monies := monies_eval currency (x :: xs)
+        have below : ∀ y ∈ x :: xs, entriesLowest xs x.2.2.1 ≤ y.2.2.1 := by
+          intro y member
+          simp only [List.mem_cons] at member
+          rcases member with rfl | member
+          · exact entries_lowest_le xs _
+          · exact entries_lowest_le_exp xs _ y member
+        have lowest : «entries_lowest/2»
+            (.cons (.tuple ⟨[.integer x.1, .integer x.2.1, .integer x.2.2.1, x.2.2.2]⟩)
+              (entriesTerm xs)) (.integer x.2.2.1) =
+            .ok (.integer (entriesLowest xs x.2.2.1)) := by
+          have := entries_lowest_eval (x :: xs) x.2.2.1
+          simp only [entriesLowest, Int.min_self] at this
+          exact this
+        have summed : «entries_sum/2»
+            (.cons (.tuple ⟨[.integer x.1, .integer x.2.1, .integer x.2.2.1, x.2.2.2]⟩)
+              (entriesTerm xs)) (.integer (entriesLowest xs x.2.2.1)) =
+            .ok (.integer (entriesSum (entriesLowest xs x.2.2.1) (x :: xs))) :=
+          entries_sum_eval _ (x :: xs) below
+        have last : «last_options/2»
+            (.cons (.tuple ⟨[.integer x.1, .integer x.2.1, .integer x.2.2.1, x.2.2.2]⟩)
+              (entriesTerm xs)) x.2.2.2 = .ok (entriesLast xs x.2.2.2) :=
+          entries_last_eval (x :: xs) x.2.2.2
+        have monies' : «monies/2» currency (.cons (entryTerm x) (entriesTerm xs)) =
+            .ok (appendMonies currency (x :: xs) .nil) := monies
+        simp only [«sum_money_exact:ensures/2», monies', core, Lynx.Except.ok_bind]
+        simp only [entryTerm]
+        rcases signed' with rfl | rfl <;> simp at value <;>
+          simp [«summed?/3», money_keys, decimal_keys_all, lowest, summed, last, entriesSum,
+            value, Lynx.Term.true]
+      """
+
+    # M2: a money of another currency after monies of one currency, with
+    # finite amounts in range, is always refused, whatever follows it.
+    law sum_money_refuses_currencies(currency, entries, other, amount, options, rest),
+      requires: match?([_ | _], entries) and entries?(entries) and currency != other,
+      ensures:
+        Arithmetic.sum_money(
+          concat(monies(currency, entries), [money(other, amount, options) | rest])
+        ) ==
+          {:error, {:different_currencies, currency, other}},
+      proof: ~LEAN"""
+      cases entries <;> simp [«sum_money_refuses_currencies:requires/6»] at requires
+      obtain ⟨listed, unequal⟩ := requires
+      obtain ⟨xs, same, valid⟩ := entries_of _ listed
+      cases xs with
+      | nil => simp [entriesTerm] at same
+      | cons x xs =>
+        simp only [entriesTerm, Lynx.Term.cons.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        have monies : «monies/2» currency (.cons (entryTerm x) (entriesTerm xs)) =
+            .ok (appendMonies currency (x :: xs) .nil) := monies_eval currency (x :: xs)
+        have joined := concat_monies currency (x :: xs)
+          (.cons (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", other),
+            (.atom "amount", amount), (.atom "format_options", options)]) rest)
+        have refused := sum_money_refuses currency other amount options rest unequal x xs valid
+        simp [«sum_money_refuses_currencies:ensures/6», monies, «money/3», joined, refused]
+      """
 
     # C2: two monies of one currency, with finite amounts in range, are
     # ordered as their exact values, whatever their format options.

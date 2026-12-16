@@ -979,6 +979,37 @@ defmodule MoneyTest do
     end
   end
 
+  describe "sum/2 errors and exactness" do
+    test "returns an error for an empty list, something that is not a money and an add error" do
+      one = Money.new(:USD, 1)
+      wide = %Money{currency: :USD, amount: %Decimal{sign: 1, coef: 1, exp: 7000}}
+
+      assert Money.sum([], %{}) == {:error, {Money.Invalid, "Cannot sum []"}}
+      assert Money.sum([]) == {:error, {Money.Invalid, "Cannot sum []"}}
+
+      assert Money.sum([one, 3], %{}) ==
+               {:error, {Money.Invalid, ~s|Cannot sum [Money.new(:USD, "1"), 3]|}}
+
+      assert {:error, {Money.Invalid, _message}} = Money.sum([one | one], %{})
+
+      assert Money.sum([one, wide, one], %{}) ==
+               {:error,
+                {ArgumentError, "Cannot add monies: an exponent is outside the range -6176 to 6144"}}
+
+      assert_raise Money.Invalid, fn -> Money.sum!([]) end
+    end
+
+    test "adds one currency exactly and infinite amounts with Decimal" do
+      exact = %Decimal{sign: 1, coef: Integer.pow(10, 80) + 1, exp: -40}
+
+      assert Money.sum([Money.new(:USD, "1E-40"), Money.new(:USD, "1E+40")], %{}) ==
+               {:ok, %Money{currency: :USD, amount: exact}}
+
+      infinity = %Money{currency: :USD, amount: Decimal.new("Inf")}
+      assert Money.sum([Money.new(:USD, 1), infinity], %{}) == {:ok, infinity}
+    end
+  end
+
   describe "sum!/1" do
     test "sums a multi-currency list using latest rates" do
       assert [Money.new(:USD, 100), Money.new(:AUD, 70)]

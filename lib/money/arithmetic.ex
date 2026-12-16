@@ -33,7 +33,10 @@ defmodule Money.Arithmetic do
   @typedoc "The reason an operation returns an error."
   @type reason :: :not_finite | :exponent_out_of_range | :division_by_zero
 
-  @typedoc "The reason `add_money/2`, `sub_money/2` or `compare_money/2` returns an error."
+  @typedoc """
+  The reason `add_money/2`, `sub_money/2`, `compare_money/2` or
+  `sum_money/1` returns an error.
+  """
   @type money_reason ::
           reason()
           | :special_amount
@@ -124,6 +127,25 @@ defmodule Money.Arithmetic do
          {:ok, difference} <- sub(left_amount, right_amount) do
       {:ok, %Money{currency: currency, amount: difference, format_options: format_options}}
     end
+  end
+
+  @doc false
+  # Adds a list of monies of one currency exactly, from the first, as
+  # `add_money/2` adds two. A money of another currency is always refused
+  # (M2), the first error stops the sum, and an empty list, or a list that
+  # does not start with a money, is refused. A single money is returned as
+  # it is.
+  @spec sum_money(term()) :: {:ok, Money.t()} | {:error, money_reason() | :empty}
+  def sum_money([%Money{} = first | rest]) do
+    sum_monies(rest, first)
+  end
+
+  def sum_money([]) do
+    {:error, :empty}
+  end
+
+  def sum_money(_monies) do
+    {:error, :not_money}
   end
 
   @doc """
@@ -392,6 +414,20 @@ defmodule Money.Arithmetic do
 
   defp digit_count(integer) do
     length(Integer.digits(integer))
+  end
+
+  defp sum_monies([money | rest], total) do
+    with {:ok, total} <- add_money(total, money) do
+      sum_monies(rest, total)
+    end
+  end
+
+  defp sum_monies([], total) do
+    {:ok, total}
+  end
+
+  defp sum_monies(_tail, _total) do
+    {:error, :not_money}
   end
 
   # The currency and the amounts of two monies, and the format options of

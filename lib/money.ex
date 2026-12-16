@@ -2146,12 +2146,47 @@ defmodule Money do
     {:error, reason}
   end
 
-  def sum([%Money{} = first | rest] = money_list, %{} = rates) when is_list(money_list) do
-    %Money{currency: target_currency} = first
+  def sum([%Money{currency: target_currency} | _rest] = money_list, %{} = rates) do
+    with {:ok, converted} <- convert_all(money_list, target_currency, rates, [], money_list) do
+      sum_converted(converted)
+    end
+  end
 
-    Enum.reduce_while(rest, {:ok, first}, fn money, {:ok, acc} ->
-      case to_currency(money, target_currency, rates) do
-        {:ok, increment} -> {:cont, Money.add(acc, increment)}
+  def sum(money_list, _rates) do
+    {:error, {Money.Invalid, "Cannot sum #{inspect(money_list)}"}}
+  end
+
+  # Each money converted to the target currency; one already in it is
+  # kept as it is, so a list in one currency needs no rates.
+  defp convert_all([%Money{} = money | rest], target_currency, rates, converted, money_list) do
+    with {:ok, money} <- to_currency(money, target_currency, rates) do
+      convert_all(rest, target_currency, rates, [money | converted], money_list)
+    end
+  end
+
+  defp convert_all([], _target_currency, _rates, converted, _money_list) do
+    {:ok, Enum.reverse(converted)}
+  end
+
+  defp convert_all(_rest, _target_currency, _rates, _converted, money_list) do
+    {:error, {Money.Invalid, "Cannot sum #{inspect(money_list)}"}}
+  end
+
+  # The monies are in one currency. `Money.Arithmetic.sum_money/1` adds
+  # them exactly; when it refuses, adding them in turn with `add/2` sums
+  # ±Infinity with Decimal and gives `add/2`'s error for the first pair
+  # that cannot be added.
+  defp sum_converted(monies) do
+    case Money.Arithmetic.sum_money(monies) do
+      {:ok, total} -> {:ok, total}
+      {:error, _reason} -> add_in_turn(monies)
+    end
+  end
+
+  defp add_in_turn([first | rest]) do
+    Enum.reduce_while(rest, {:ok, first}, fn money, {:ok, total} ->
+      case Money.add(total, money) do
+        {:ok, total} -> {:cont, {:ok, total}}
         error -> {:halt, error}
       end
     end)
@@ -2226,7 +2261,7 @@ defmodule Money do
   # A list in one currency needs no conversion, so it skips the
   # exchange rates retriever.
   defp default_rates([%Money{currency: currency} | rest]) do
-    if Enum.all?(rest, &match?(%Money{currency: ^currency}, &1)) do
+    if one_currency?(rest, currency) do
       %{}
     else
       case Money.ExchangeRates.latest_rates() do
@@ -2234,6 +2269,22 @@ defmodule Money do
         {:ok, map} when is_map(map) -> map
       end
     end
+  end
+
+  defp default_rates(_money_list) do
+    %{}
+  end
+
+  defp one_currency?([%Money{currency: currency} | rest], currency) do
+    one_currency?(rest, currency)
+  end
+
+  defp one_currency?([], _currency) do
+    true
+  end
+
+  defp one_currency?(_money_list, _currency) do
+    false
   end
 
   @doc """

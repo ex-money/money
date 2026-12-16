@@ -34,7 +34,7 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 | `add`, `sub`, `mult`, `div` | Everything | Exact within Decimal's precision | Context dependence found now |
 | `Money.put_fraction/2` | Price endings | Exact since 6.4.1 | Four defects, fixed for 6.4.1 |
 | `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Exact with integers since 6.4.1 | NaN and non-money raised, fixed for 6.4.1 |
-| `sum/2` | Totals | A fold of `add/2` | Reaches exchange rates and `Enum` |
+| `sum/2` | Totals | Exact in one currency since 6.4.1 | Raised for an empty list, non-money and an add error part-way, fixed for 6.4.1 |
 | `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
 
 `Money.round/2` ranks first because three other core functions call it and because rounding is where money is visibly gained or lost. `split/3` ranks second: its whole contract is conservation, which is what a law states and a sample cannot. The integer conversions are the boundary to card processors, and their laws are short once rounding is pure, so they come third. Arithmetic is mostly Decimal's correctness, and Money's own part, the currency check, is a few lines. `put_fraction/2` needs a rewrite before a law is worth writing. `Money.Financial` works in floats, which a law can only treat as opaque.
@@ -194,6 +194,8 @@ The spike set this up on this branch, following Localize:
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
 ### Done
+
+* [x] **Prove M1 and M2 for `sum/2`** — `Money.sum/2` adds monies of one currency through `Money.Arithmetic.sum_money/1`, a fold of `add_money/2` that stops at the first error; an empty list, a value that is not a money and an add error part-way return errors where they raised. Laws `sum_money_exact/2` (a non-empty list of monies of one currency with finite amounts in range sums exactly, at the lowest exponent, with the last money's format options) and `sum_money_refuses_currencies/6` (a money of another currency after them is always refused, whatever follows), with `rounding_lemmas/SumLemmas.lean`. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove C1 and C2 for comparisons** — `Money.compare/2`, `cmp/2`, `min/2`, `max/2` and `clamp/3` now go through `Money.Arithmetic.compare_money/2`, which compares exactly with integers and returns errors as data; NaN and non-money arguments return errors where they raised. Laws `comparison_refuses_currencies/6` (two currencies always give `{:error, {:different_currencies, left, right}}`) and `comparison_orders/5` (finite amounts in range of one currency are ordered as their exact values, whatever their format options). The spike law `integer_compare/3` is re-proven over the new path. 2026-12-16, branch `formal-verification`.
 

@@ -206,4 +206,24 @@ defmodule Money.ArithmeticTest do
     assert Money.Arithmetic.compare_money(usd, %Money{currency: :USD, amount: Decimal.new("NaN")}) ==
              {:error, :special_amount}
   end
+
+  test "sum_money/1 adds one currency exactly and returns errors as data" do
+    first = Money.new(:USD, "1.25")
+    second = Money.new(:USD, "-0.5", fractional_digits: 4)
+
+    assert Money.Arithmetic.sum_money([first, second, Money.new(:USD, "0.125")]) ==
+             {:ok, %Money{currency: :USD, amount: Decimal.new("0.875")}}
+
+    assert Money.Arithmetic.sum_money([first, second]) ==
+             {:ok, %Money{second | amount: Decimal.new("0.75")}}
+
+    assert Money.Arithmetic.sum_money([first]) == {:ok, first}
+    assert Money.Arithmetic.sum_money([]) == {:error, :empty}
+    assert Money.Arithmetic.sum_money(:not_a_list) == {:error, :not_money}
+    assert Money.Arithmetic.sum_money([first, 3]) == {:error, :not_money}
+    assert Money.Arithmetic.sum_money([first | first]) == {:error, :not_money}
+
+    assert Money.Arithmetic.sum_money([first, first, Money.new(:CAD, 1), first]) ==
+             {:error, {:different_currencies, :USD, :CAD}}
+  end
 end
