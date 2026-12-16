@@ -220,7 +220,15 @@ defmodule Money.Arithmetic do
   # Compares two monies of one currency exactly. Two currencies are
   # always refused (C1), and errors are data, which `Money.compare/2`
   # turns into messages.
-  @spec compare_money(term(), term()) :: {:ok, :lt | :eq | :gt} | {:error, money_reason()}
+  @spec compare_money(term(), term()) ::
+          {:ok, :lt | :eq | :gt}
+          | {:error,
+             :not_finite
+             | :exponent_out_of_range
+             | :special_amount
+             | :invalid_amount
+             | :not_money
+             | {:different_currencies, term(), term()}}
   def compare_money(left, right) do
     with {:ok, {_currency, left_amount, right_amount, _format_options}} <-
            money_operands(left, right) do

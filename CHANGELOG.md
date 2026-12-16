@@ -8,6 +8,8 @@ This is the changelog for Money v6.5.0, which is not yet released. For older cha
 
 Most applications see no change. The [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html) shows which results differ from Money 6.4.0 and how to check your code.
 
+Money 6.5.0 requires Localize 1.14 or later, where 6.4.0 accepted 1.5. Localize 1.5 to 1.12.0 raise in number formatting with Decimal 3.2, and the suite runs against 1.14 alone.
+
 ### Bug Fixes
 
 * `Money.round/2` rounds an amount once, to the multiple of the rounding increment its rounding mode chooses, where it rounded to the currency digits first. So `:DKK` 1.749 in cash is 1.50 where it was 2.00, and `:MRU` 0.299 is 0.20 where it was 0.40.

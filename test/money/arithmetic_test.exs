@@ -45,12 +45,52 @@ defmodule Money.ArithmeticTest do
   end
 
   # Money rounds with banker's rounding, not Decimal's default `:half_up`.
-  property "div/2 gives what Decimal.div/2 gives in the default context with :half_even" do
+  # The quotient is checked against the exact one, since Decimal 3.1's
+  # `Decimal.div/2` can round the 34th digit the wrong way (9.555...E+48
+  # divided by 834.07...). Where Decimal's quotient is correctly rounded,
+  # Money's is the same decimal, exponent included.
+  property "div/2 rounds the exact quotient to 34 digits with :half_even" do
     check all(dividend <- decimal(), divisor <- decimal(), divisor.coef != 0, max_runs: 2_000) do
       context = %Decimal.Context{rounding: :half_even}
       expected = in_context(context, fn -> Decimal.div(dividend, divisor) end)
-      assert Money.Arithmetic.div(dividend, divisor) == {:ok, expected}
+      assert {:ok, quotient} = Money.Arithmetic.div(dividend, divisor)
+      assert correctly_rounded?(quotient, dividend, divisor)
+      assert quotient == expected or not correctly_rounded?(expected, dividend, divisor)
     end
+  end
+
+  # Decimal 3.1.2 gives 1.145657512455020932190510698357804E+46, which is
+  # 0.53 of a unit from the exact quotient; this is 0.47 of a unit.
+  test "div/2 rounds the last digit correctly where Decimal 3.1 does not" do
+    dividend = Decimal.new(1, 955_568_511_503_225_810_378_638_057_708_541_767_997, 10)
+    divisor = Decimal.new(1, 834_078_685_047_458_188, -15)
+
+    assert Money.Arithmetic.div(dividend, divisor) ==
+             {:ok, Decimal.new(1, 1_145_657_512_455_020_932_190_510_698_357_805, 13)}
+  end
+
+  # The decimal is the exact quotient rounded to 34 digits with
+  # banker's rounding: it has the quotient's sign, at most 34 digits and
+  # fewer only when exact, and it is at most half a unit in its last
+  # digit from the exact quotient, with a tie on an even digit.
+  defp correctly_rounded?(decimal, dividend, divisor) do
+    %Decimal{sign: sign, coef: coef} = decimal
+    {error, unit} = error_and_unit(decimal, dividend, divisor)
+
+    (coef == 0 or sign == dividend.sign * divisor.sign) and
+      coef < Integer.pow(10, 34) and (coef >= Integer.pow(10, 33) or error == 0) and
+      (2 * error < unit or (2 * error == unit and rem(coef, 2) == 0))
+  end
+
+  # |quotient × divisor − dividend| and one unit of the quotient's last
+  # digit times the divisor, as integers at the lower exponent.
+  defp error_and_unit(%Decimal{sign: sign, coef: coef, exp: exp}, dividend, divisor) do
+    lowest = min(exp + divisor.exp, dividend.exp)
+    scale = Integer.pow(10, exp + divisor.exp - lowest)
+    product = sign * divisor.sign * coef * divisor.coef * scale
+    exact = dividend.sign * dividend.coef * Integer.pow(10, dividend.exp - lowest)
+
+    {abs(product - exact), divisor.coef * scale}
   end
 
   test "the results do not depend on the caller's Decimal context" do

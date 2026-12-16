@@ -191,16 +191,6 @@ jobs:
           otp-version: ${{ matrix.otp }}
           elixir-version: ${{ matrix.elixir }}
 
-      # Installs Elan and the toolchain the root lean-toolchain file names;
-      # Lynx's build runs lake itself.
-      - name: Set up Lean
-        uses: leanprover/lean-action@v1
-        with:
-          auto-config: "false"
-          build: "false"
-          test: "false"
-          use-github-cache: "false"
-
       - name: Restore dependency cache
         uses: actions/cache@v6
         with:
@@ -213,6 +203,19 @@ jobs:
 
       - name: Install dependencies
         run: mix deps.get
+
+      # Installs Elan and the toolchain the root lean-toolchain file names.
+      # lean-action refuses a directory without a lake-manifest.json, and
+      # this repository is not a Lake package, so it is pointed at Lynx's,
+      # which `mix deps.get` has just fetched. Lynx's build runs lake itself.
+      - name: Set up Lean
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: deps/lynx/Lean
+          auto-config: "false"
+          build: "false"
+          test: "false"
+          use-github-cache: "false"
 
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors

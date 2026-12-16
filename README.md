@@ -58,7 +58,7 @@ In `mix.exs`, replace the CLDR dependencies with `localize`:
 {:ex_cldr_units, "~> 3.19", optional: true},
 
 # Add this:
-{:localize, "~> 1.5"},
+{:localize, "~> 1.14"},
 ```
 
 ### Remove backend modules
@@ -616,7 +616,7 @@ A `%Money{}` struct can be converted to another currency using `Money.to_currenc
 A user-defined map of exchange rates can also be supplied:
 
     iex> Money.to_currency Money.new(:USD, 100), :AUD, %{USD: Decimal.new("1.0"), AUD: Decimal.new("1.3")}
-    {:ok, Money.new(:AUD, "130.0")}
+    {:ok, Money.new(:AUD, "130")}
 
 ### Historic Conversion Rates
 

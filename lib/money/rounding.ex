@@ -600,7 +600,8 @@ defmodule Money.Rounding do
   # exponents, as a multiple of the amount's sign: negative when the
   # shares exceed the amount.
   @spec difference(Decimal.t(), pos_integer(), Decimal.t()) :: integer()
-  def difference(%Decimal{coef: coef, exp: exp}, parts, %Decimal{coef: share, exp: share_exp}) do
+  def difference(%Decimal{coef: coef, exp: exp}, parts, %Decimal{coef: share, exp: share_exp})
+      when is_integer(coef) and is_integer(parts) and is_integer(share) do
     lowest = Kernel.min(exp, share_exp)
     coef * Integer.pow(10, exp - lowest) - parts * share * Integer.pow(10, share_exp - lowest)
   end
@@ -657,8 +658,11 @@ defmodule Money.Rounding do
 
   @doc false
   # Whether the mode moves the quotient one increment away from zero,
-  # given twice the remainder and the denominator.
-  @spec increments_away(rounding_mode(), 1 | -1, integer(), integer(), pos_integer()) :: 0 | 1
+  # given twice the remainder and the denominator. Every caller passes a
+  # non-negative quotient, so the result is 0 or 1; `tie_away/2` would
+  # give -1 for a negative one.
+  @spec increments_away(rounding_mode(), 1 | -1, integer(), integer(), pos_integer()) ::
+          -1 | 0 | 1
   def increments_away(_mode, _sign, _quotient, 0, _denominator) do
     0
   end
@@ -697,7 +701,7 @@ defmodule Money.Rounding do
 
   @doc false
   # Whether a tie moves the quotient away from zero.
-  @spec tie_away(:half_up | :half_down | :half_even, integer()) :: integer()
+  @spec tie_away(:half_up | :half_down | :half_even, integer()) :: -1 | 0 | 1
   def tie_away(:half_up, _quotient) do
     1
   end
@@ -755,7 +759,12 @@ defmodule Money.Rounding do
   # the currency's digits where ISO defines none, `:accounting` the
   # currency's digits, `:cash` its cash digits, or an integer from `0` to
   # `6143`. A currency's own digits are checked the same way.
-  @spec currency_digits(term(), term()) :: {:ok, non_neg_integer()} | {:error, reason()}
+  @spec currency_digits(term(), term()) ::
+          {:ok, 0..6143}
+          | {:error,
+             {:invalid_currency, term()}
+             | {:invalid_currency_digits, term()}
+             | {:invalid_digits, term()}}
   def currency_digits(%Localize.Currency{iso_digits: nil, digits: digits}, choice)
       when choice in [:iso, nil] do
     checked_digits(digits)
@@ -805,7 +814,9 @@ defmodule Money.Rounding do
   # defined with `Money.Currency.new/2` and no `:cash_round_nearest` or
   # `:round_nearest` has a `nil` increment, and one with neither has `0`:
   # both round to the last digit.
-  @spec currency_increment(term(), term()) :: {:ok, pos_integer()} | {:error, reason()}
+  @spec currency_increment(term(), term()) ::
+          {:ok, pos_integer()}
+          | {:error, {:invalid_currency, term()} | {:invalid_increment, term()}}
   def currency_increment(%Localize.Currency{cash_rounding: increment}, :cash) do
     checked_increment(increment)
   end
