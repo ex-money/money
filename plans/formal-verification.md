@@ -199,6 +199,8 @@ The spike set this up on this branch, following Localize:
 
 ### Done
 
+* [x] **Prove R1 for invalid amounts** — `round_decimal_refuses_invalid_amounts/4`: an amount that is not a finite decimal, whatever term it is and whatever the other arguments, gives NaN back unchanged or an error. With `round_decimal_shaped/6`, `round_decimal_refuses_large_exponents/6` and `round_decimal_refuses_invalid_arguments/6`, `round_decimal/4` never raises. 2026-12-16, branch `formal-verification`.
+
 * [x] **Prove R1 for invalid arguments** — `round_decimal_refuses_invalid_arguments/6`: a finite amount with exponent at most 6144 and digits, an increment or a mode outside their ranges, whatever terms they are, gives `{:error, :invalid_arguments}`. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove A3 for `Money.Arithmetic`** — `arithmetic_div_half_unit/2`: for finite operands with exponents from -6176 to 6144 and a non-zero divisor, `div/2` returns a quotient of at most 34 digits with the product of the signs, whose distance from the exact quotient times the divisor is at most half a unit in its last digit, or `{:error, :exponent_out_of_range}`. `digit_count/1` now counts with `Integer.digits/1`. 2026-12-16, branch `formal-verification`.

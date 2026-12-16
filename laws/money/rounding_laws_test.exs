@@ -206,6 +206,28 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  # R1: a finite decimal, as `round_decimal/4` reads one.
+  def finite?(%Decimal{sign: sign, coef: coef, exp: exp}) do
+    sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp)
+  end
+
+  def finite?(_amount) do
+    false
+  end
+
+  # R1: the amount unchanged, or an error.
+  def kept_or_refused?({:ok, result}, amount) do
+    result == amount
+  end
+
+  def kept_or_refused?({:error, reason}, _amount) when is_atom(reason) do
+    true
+  end
+
+  def kept_or_refused?(_result, _amount) do
+    false
+  end
+
   # A decimal's value as an integer number of `10 ^ lowest`, for an
   # exponent at least `lowest`.
   def value_at(sign, coef, exp, lowest) do
@@ -635,6 +657,136 @@ defmodule Money.RoundingLawsTest do
            rename_i d
            have negative : ¬ 0 ≤ d := by omega
            simp [negative, strict])
+      """
+
+    # R1, for an amount that is not a finite decimal: NaN comes back
+    # unchanged, and anything else, an infinity, a malformed `Decimal` or any
+    # other term, returns an error rather than raising, whatever the other
+    # arguments.
+    law round_decimal_refuses_invalid_amounts(amount, digits, increment, mode),
+      requires: not finite?(amount),
+      ensures: kept_or_refused?(Rounding.round_decimal(amount, digits, increment, mode), amount),
+      proof: ~LEAN"""
+      cases amount
+      all_goals try (simp [«round_decimal_refuses_invalid_amounts:ensures/4», Rounding.«round_decimal/4»,
+        «kept_or_refused?/2», Lynx.Term.getMapKeys]; done)
+      rename_i entries
+      simp [«round_decimal_refuses_invalid_amounts:requires/4», «finite?/1»,
+        Lynx.Term.getMapKeys_map] at requires
+      simp [«round_decimal_refuses_invalid_amounts:ensures/4», Rounding.«round_decimal/4»,
+        «kept_or_refused?/2», Lynx.Term.getMapKeys_map]
+      generalize Lynx.Term.mapLookup entries (.atom "__struct__") = S at requires ⊢
+      generalize Lynx.Term.mapLookup entries (.atom "coef") = C at requires ⊢
+      generalize Lynx.Term.mapLookup entries (.atom "exp") = E at requires ⊢
+      generalize Lynx.Term.mapLookup entries (.atom "sign") = G at requires ⊢
+      cases S <;> cases C <;> cases E <;> cases G <;> simp at requires ⊢
+      case map.some.some.none.none =>
+        rename_i v c
+        by_cases hv : v = .atom "Elixir.Decimal"
+        · subst hv
+          cases c <;> try simp
+          rename_i name
+          by_cases nan : name = "NaN"
+          · subst nan; simp
+          by_cases inf : name = "inf"
+          · subst inf; simp
+          simp [nan, inf]
+        · cases v <;> try simp
+          rename_i name
+          simp at hv
+          simp [hv]
+      case map.some.some.none.some =>
+        rename_i v c g
+        by_cases hv : v = .atom "Elixir.Decimal"
+        · subst hv
+          cases c <;> try simp
+          rename_i name
+          by_cases nan : name = "NaN"
+          · subst nan; simp
+          by_cases inf : name = "inf"
+          · subst inf; simp
+          simp [nan, inf]
+        · cases v <;> try simp
+          rename_i name
+          simp at hv
+          simp [hv]
+      case map.some.none.some.none =>
+        rename_i v e
+        by_cases hv : v = .atom "Elixir.Decimal"
+        · subst hv
+          cases e <;> try simp
+          rename_i m
+          by_cases big : 6144 < m <;> simp [big]
+        · cases v <;> try simp
+          rename_i name
+          simp at hv
+          simp [hv]
+      case map.some.none.some.some =>
+        rename_i v e g
+        by_cases hv : v = .atom "Elixir.Decimal"
+        · subst hv
+          cases e <;> try simp
+          rename_i m
+          by_cases big : 6144 < m <;> simp [big]
+        · cases v <;> try simp
+          rename_i name
+          simp at hv
+          simp [hv]
+      case map.some.some.some.none =>
+        rename_i v c e
+        by_cases hv : v = .atom "Elixir.Decimal"
+        · subst hv
+          by_cases nan : c = .atom "NaN"
+          · subst nan; simp
+          by_cases inf : c = .atom "inf"
+          · subst inf; simp
+          cases c <;> cases e <;> (try simp_all)
+          all_goals (rename_i m; by_cases big : (6144 : Int) < m <;> simp_all)
+        · cases v <;> try simp
+          rename_i name
+          simp at hv
+          simp [hv]
+      case map.some.some.some.some =>
+        rename_i v c e g
+        by_cases hv : v = .atom "Elixir.Decimal"
+        · subst hv
+          by_cases nan : c = .atom "NaN"
+          · subst nan; simp
+          by_cases inf : c = .atom "inf"
+          · subst inf; simp
+          have strict : Erlang.erlang.«=:=/2» (.atom "false") (.atom "true") = .ok (.atom "false") :=
+            by rfl
+          have int_cases : ∀ t : Lynx.Term, (∃ n, t = .integer n) ∨
+              Erlang.erlang.«is_integer/1» t = .ok (.atom "false") := by
+            intro t
+            cases t <;> simp [Erlang.erlang.«is_integer/1», Lynx.Term.false]
+          split
+          · rename_i heq; simp at heq; exact absurd heq nan
+          split
+          · rename_i heq; simp at heq; exact absurd heq inf
+          by_cases hg : g = .integer 1 ∨ g = .integer (-1)
+          · rcases int_cases e with ⟨m, rfl⟩ | enot <;> rcases int_cases c with ⟨n, rfl⟩ | cnot
+            · by_cases big : (6144 : Int) < m
+              · simp [big]
+              by_cases cn : 0 ≤ n
+              · rcases hg with rfl | rfl <;> simp [cn, Erlang.erlang.«not/1»] at requires
+              · rcases hg with rfl | rfl <;> simp [big, cn, strict]
+            · by_cases big : (6144 : Int) < m
+              · simp [big]
+              rcases hg with rfl | rfl <;> simp [big, cnot, strict]
+            · by_cases cn : 0 ≤ n <;> rcases hg with rfl | rfl <;> simp [enot, cn, strict]
+            · rcases hg with rfl | rfl <;> simp [enot, cnot, strict]
+          · simp only [not_or] at hg
+            obtain ⟨g1, g2⟩ := hg
+            rcases int_cases e with ⟨m, rfl⟩ | enot
+            · by_cases big : (6144 : Int) < m
+              · simp [big]
+              · simp [big, g1, g2, strict]
+            · simp [enot, g1, g2, strict]
+        · cases v <;> try simp
+          rename_i name
+          simp at hv
+          simp [hv]
       """
 
     law round_decimal_chooses_neighbour(sign, coef, exp, digits, increment, mode),
