@@ -24,9 +24,10 @@ defmodule MoneyLawsTest do
   end
 
   # The setup spike of plans/formal-verification.md. `Money.compare/2` on
-  # two monies of one currency is `Decimal.compare/2` on their amounts;
-  # its error clause, for two currencies, formats a message with
-  # `inspect/1`, which these inputs never reach.
+  # two monies of one currency compares their amounts with
+  # `Money.Arithmetic.compare_money/2`; its error clauses format messages
+  # with `inspect/1` and `Exception.message/1`, which these inputs never
+  # reach.
   @compare_fixpoint ~LEAN"""
   partial_fixpoint monotonicity by
     intro f g h
@@ -44,7 +45,10 @@ defmodule MoneyLawsTest do
     cutoff &Decimal.integer_decimal_digit_count/1
     cutoff &ArgumentError.exception/1
     cutoff &Kernel.inspect/1
+    cutoff &String.Chars.to_string/1
+    cutoff &Exception.message/1
     termination_suffix &Decimal.compare/2, @compare_fixpoint
+    termination_suffix &Kernel.integer_pow/3, ~LEAN"partial_fixpoint"
 
     law integer_compare(currency, left, right),
       requires: is_atom(currency) and is_integer(left) and is_integer(right),
@@ -62,31 +66,33 @@ defmodule MoneyLawsTest do
         by_cases negative : n < 0 <;>
           simp [Elixir.Decimal.«new/1», Erlang.erlang.«</2», Int.compare_eq_lt,
             Erlang.erlang.«abs/1», Lynx.Term.getMapKeys, negative] <;> omega
-      have compared (x y : Lynx.Term) :
-          Elixir.Money.«compare/2»
-              (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "format_options", .nil),
-                (.atom "currency", .atom name), (.atom "amount", x)])
-              (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "format_options", .nil),
-                (.atom "currency", .atom name), (.atom "amount", y)]) =
-            Elixir.Decimal.«compare/2» x y := by
-        simp [Elixir.Money.«compare/2», Lynx.Term.getMapKeys, Erlang.erlang.«=:=/2»]
-      simp only [«integer_compare:ensures/3», «money/2», created, Lynx.Except.ok_bind,
-        pure_bind, compared]
-      rw [Elixir.Decimal.«compare/2».eq_def]
+      have power : Elixir.Integer.«pow/2» (.integer 10) (.integer 0) = .ok (.integer 1) := by
+        have base : Elixir.Kernel.«integer_pow/3» (.integer 10) (.integer 1) (.integer 0) =
+            .ok (.integer 1) := by
+          rw [Elixir.Kernel.«integer_pow/3».eq_def]
+          simp
+        simp [Elixir.Integer.«pow/2», Elixir.Kernel.«**/2», Lynx.Except.andAlso,
+          Erlang.erlang.«is_integer/1», Erlang.erlang.«>=/2», Erlang.erlang.«</2», base]
+      have same : Erlang.erlang.«/=/2» (.atom name) (.atom name) = .ok Lynx.Term.false := by
+        have equal := Erlang.erlang.«==/2_self» (.atom name)
+        simp only [Erlang.erlang.«==/2»] at equal
+        simp only [Erlang.erlang.«/=/2»]
+        split <;> simp_all [Lynx.Term.true, Lynx.Term.false]
       rcases Int.lt_trichotomy a 0 with ha | ha | ha <;>
         rcases Int.lt_trichotomy b 0 with hb | hb | hb <;>
-        (try have ha0 : a ≠ 0 := by omega) <;>
-        (try have hb0 : b ≠ 0 := by omega) <;>
-        (try have ha1 : ¬ a < 0 := by omega) <;>
-        (try have hb1 : ¬ b < 0 := by omega) <;>
-        (try have ha2 : ¬ 0 < a := by omega) <;>
-        (try have hb2 : ¬ 0 < b := by omega) <;>
-        simp [Lynx.Term.getMapKeys, «integer_order/2», Erlang.erlang.«=:=/2»,
-          Erlang.erlang.«</2», Erlang.erlang.«>/2», Int.compare_eq_lt, Int.compare_eq_gt,
-          Ordering.isLT_iff_eq_lt, Ordering.isGT_iff_eq_gt, *]
+        (try have ha1 : a ≤ 0 := by omega) <;>
+        (try have hb1 : b ≤ 0 := by omega) <;>
+        (try have ha2 : ¬ a < 0 := by omega) <;>
+        (try have hb2 : ¬ b < 0 := by omega) <;>
+        (try have ha3 : 0 ≤ a := by omega) <;>
+        (try have hb3 : 0 ≤ b := by omega) <;>
+        simp [«integer_compare:ensures/3», «money/2», Elixir.Money.«compare/2»,
+          Elixir.Money.Arithmetic.«compare_money/2», Elixir.Money.Arithmetic.«money_operands/2»,
+          Elixir.Money.Arithmetic.«compare/2», Elixir.Money.Arithmetic.«check_operand/1»,
+          Elixir.Money.Arithmetic.«signed_coef/2», Elixir.Money.Arithmetic.«order/2»,
+          «integer_order/2», Lynx.Term.getMapKeys, Erlang.erlang.«and/2», *]
       all_goals
-        by_cases lt : a < b <;> by_cases gt : b < a <;>
-          first | omega | simp [lt, gt, show b = a ↔ ¬ a < b ∧ ¬ b < a by omega]
+        by_cases lt : a < b <;> by_cases gt : b < a <;> simp [lt, gt]
       """
   end
 

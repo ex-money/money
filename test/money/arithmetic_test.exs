@@ -163,12 +163,47 @@ defmodule Money.ArithmeticTest do
 
   test "add_money/2 and sub_money/2 are exact and keep the second money's format options" do
     left = Money.new(:USD, "1.25")
-    right = Money.new(:USD, "0.5", fractional_digits: 4)
+    %Money{} = right = Money.new(:USD, "0.5", fractional_digits: 4)
 
     assert Money.Arithmetic.add_money(left, right) ==
              {:ok, %Money{right | amount: Decimal.new("1.75")}}
 
     assert Money.Arithmetic.sub_money(left, right) ==
              {:ok, %Money{right | amount: Decimal.new("0.75")}}
+  end
+
+  test "compare/2 orders decimals as Decimal.compare/2 does" do
+    values = ["-12.5", "-1", "-0.010", "-0", "0", "0.00", "0.01", "1", "1.000", "12.50", "1E+3"]
+
+    for left <- values, right <- values do
+      left = Decimal.new(left)
+      right = Decimal.new(right)
+      assert Money.Arithmetic.compare(left, right) == {:ok, Decimal.compare(left, right)}
+    end
+  end
+
+  test "compare/2 returns an error for an argument that is not finite or out of range" do
+    assert Money.Arithmetic.compare(Decimal.new("NaN"), Decimal.new(1)) == {:error, :not_finite}
+    assert Money.Arithmetic.compare(Decimal.new(1), Decimal.new("-Inf")) == {:error, :not_finite}
+
+    assert Money.Arithmetic.compare(%Decimal{sign: 1, coef: 1, exp: 6145}, Decimal.new(1)) ==
+             {:error, :exponent_out_of_range}
+  end
+
+  test "compare_money/2 refuses two currencies and returns errors as data" do
+    usd = Money.new(:USD, "1.25")
+    cad = Money.new(:CAD, "0.50")
+
+    assert Money.Arithmetic.compare_money(usd, cad) == {:error, {:different_currencies, :USD, :CAD}}
+    assert Money.Arithmetic.compare_money(usd, Money.new(:USD, "1.250")) == {:ok, :eq}
+    assert Money.Arithmetic.compare_money(usd, Money.new(:USD, "-3")) == {:ok, :gt}
+
+    assert Money.Arithmetic.compare_money(usd, %Money{currency: :USD, amount: 1}) ==
+             {:error, :invalid_amount}
+
+    assert Money.Arithmetic.compare_money(:not_money, usd) == {:error, :not_money}
+
+    assert Money.Arithmetic.compare_money(usd, %Money{currency: :USD, amount: Decimal.new("NaN")}) ==
+             {:error, :special_amount}
   end
 end

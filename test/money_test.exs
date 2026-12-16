@@ -619,6 +619,46 @@ defmodule MoneyTest do
     end
   end
 
+  test "comparisons return an error for NaN and for something that is not a money" do
+    nan = %Money{currency: :USD, amount: Decimal.new("NaN")}
+    one = Money.new(:USD, 1)
+    two = Money.new(:USD, 2)
+    nan_error = {ArgumentError, "Cannot compare monies: invalid_operation: operation on NaN"}
+
+    assert Money.compare(nan, one) == {:error, nan_error}
+    assert Money.cmp(one, nan) == {:error, nan_error}
+    assert Money.min(nan, one) == {:error, nan_error}
+    assert Money.max(one, nan) == {:error, nan_error}
+    assert Money.clamp(nan, one, two) == {:error, nan_error}
+    assert Money.clamp(one, nan, two) == {:error, nan_error}
+    assert_raise ArgumentError, ~r/operation on NaN/, fn -> Money.min!(nan, one) end
+    assert_raise ArgumentError, ~r/operation on NaN/, fn -> Money.within?(nan, one, two) end
+
+    assert Money.compare(one, 1) ==
+             {:error, {Money.Invalid, ~s|Cannot compare Money.new(:USD, "1") and 1|}}
+
+    assert {:error, {Money.Invalid, _message}} = Money.cmp(:one, one)
+    assert {:error, {Money.Invalid, _message}} = Money.min(one, nil)
+    assert {:error, {Money.Invalid, _message}} = Money.clamp(one, 1, two)
+    assert_raise Money.Invalid, fn -> Money.compare!(one, 1) end
+
+    assert Money.compare(one, %Money{currency: :USD, amount: 1}) ==
+             {:error, {Money.InvalidAmountError, "Cannot compare amount 1"}}
+  end
+
+  test "comparisons order infinite and wide amounts as Decimal does" do
+    infinity = %Money{currency: :USD, amount: Decimal.new("Inf")}
+    wide = %Money{currency: :USD, amount: %Decimal{sign: -1, coef: 1, exp: 7000}}
+    one = Money.new(:USD, 1)
+
+    assert Money.compare(infinity, one) == :gt
+    assert Money.compare(infinity, infinity) == :eq
+    assert Money.compare(wide, one) == :lt
+    assert Money.cmp(one, wide) == 1
+    assert Money.min(one, wide) == {:ok, wide}
+    assert Money.clamp(infinity, wide, one) == {:ok, one}
+  end
+
   test "Money is rounded according to currency definition for USD" do
     assert Money.round(Money.new(:USD, "123.456")) == Money.new(:USD, "123.46")
   end

@@ -33,7 +33,7 @@ defmodule Money.Arithmetic do
   @typedoc "The reason an operation returns an error."
   @type reason :: :not_finite | :exponent_out_of_range | :division_by_zero
 
-  @typedoc "The reason `add_money/2` or `sub_money/2` returns an error."
+  @typedoc "The reason `add_money/2`, `sub_money/2` or `compare_money/2` returns an error."
   @type money_reason ::
           reason()
           | :special_amount
@@ -123,6 +123,51 @@ defmodule Money.Arithmetic do
            money_operands(left, right),
          {:ok, difference} <- sub(left_amount, right_amount) do
       {:ok, %Money{currency: currency, amount: difference, format_options: format_options}}
+    end
+  end
+
+  @doc """
+  Compares two decimals exactly.
+
+  ### Arguments
+
+  * `left` and `right` are finite `t:Decimal.t/0` values.
+
+  ### Returns
+
+  * `{:ok, order}` where `order` is `:lt`, `:eq` or `:gt` as `left` is
+    less than, equal to or greater than `right`, or
+
+  * `{:error, reason}` if an argument is not finite or an exponent is
+    out of range.
+
+  ### Examples
+
+      iex> Money.Arithmetic.compare(Decimal.new("1.50"), Decimal.new("1.5"))
+      {:ok, :eq}
+
+      iex> Money.Arithmetic.compare(Decimal.new("-2"), Decimal.new("0.01"))
+      {:ok, :lt}
+
+  """
+  @spec compare(Decimal.t(), Decimal.t()) :: {:ok, :lt | :eq | :gt} | {:error, reason()}
+  def compare(%Decimal{exp: left_exp} = left, %Decimal{exp: right_exp} = right) do
+    with :ok <- check_operand(left),
+         :ok <- check_operand(right) do
+      exp = Kernel.min(left_exp, right_exp)
+      {:ok, order(signed_coef(left, exp), signed_coef(right, exp))}
+    end
+  end
+
+  @doc false
+  # Compares two monies of one currency exactly. Two currencies are
+  # always refused (C1), and errors are data, which `Money.compare/2`
+  # turns into messages.
+  @spec compare_money(term(), term()) :: {:ok, :lt | :eq | :gt} | {:error, money_reason()}
+  def compare_money(left, right) do
+    with {:ok, {_currency, left_amount, right_amount, _format_options}} <-
+           money_operands(left, right) do
+      compare(left_amount, right_amount)
     end
   end
 
@@ -408,6 +453,19 @@ defmodule Money.Arithmetic do
   # decimal's own exponent.
   defp signed_coef(%Decimal{sign: sign, coef: coef, exp: own_exp}, exp) do
     sign * coef * Integer.pow(10, own_exp - exp)
+  end
+
+  # The order of two integers.
+  defp order(left, right) when left < right do
+    :lt
+  end
+
+  defp order(left, right) when left > right do
+    :gt
+  end
+
+  defp order(_left, _right) do
+    :eq
   end
 
   # A zero sum is negative only when both addends are negative, as in

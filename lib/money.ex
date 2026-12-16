@@ -1694,17 +1694,13 @@ defmodule Money do
   @spec min(money_1 :: Money.t(), money_2 :: Money.t()) ::
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def min(%Money{currency: same_currency} = money_1, %Money{currency: same_currency} = money_2) do
+  def min(money_1, money_2) do
     case compare(money_1, money_2) do
       :gt -> {:ok, money_2}
       :eq -> {:ok, money_2}
       :lt -> {:ok, money_1}
       {:error, reason} -> {:error, reason}
     end
-  end
-
-  def min(%Money{currency: code_a}, %Money{currency: code_b}) do
-    {:error, compare_error(code_a, code_b)}
   end
 
   @doc """
@@ -1737,17 +1733,13 @@ defmodule Money do
   @spec max(money_1 :: Money.t(), money_2 :: Money.t()) ::
           {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def max(%Money{currency: same_currency} = money_1, %Money{currency: same_currency} = money_2) do
+  def max(money_1, money_2) do
     case compare(money_1, money_2) do
       :lt -> {:ok, money_2}
       :eq -> {:ok, money_2}
       :gt -> {:ok, money_1}
       {:error, reason} -> {:error, reason}
     end
-  end
-
-  def max(%Money{currency: code_a}, %Money{currency: code_b}) do
-    {:error, compare_error(code_a, code_b)}
   end
 
   @doc """
@@ -1780,18 +1772,13 @@ defmodule Money do
   @spec min!(money_1 :: Money.t(), money_2 :: Money.t()) ::
           Money.t() | no_return()
 
-  def min!(%Money{currency: same_currency} = money_1, %Money{currency: same_currency} = money_2) do
+  def min!(money_1, money_2) do
     case compare(money_1, money_2) do
       :gt -> money_2
       :eq -> money_2
       :lt -> money_1
       {:error, {exception, reason}} -> raise exception, reason
     end
-  end
-
-  def min!(%Money{currency: code_a}, %Money{currency: code_b}) do
-    {exception, reason} = compare_error(code_a, code_b)
-    raise exception, reason
   end
 
   @doc """
@@ -1824,18 +1811,13 @@ defmodule Money do
   @spec max!(money_1 :: Money.t(), money_2 :: Money.t()) ::
           Money.t() | no_return()
 
-  def max!(%Money{currency: same_currency} = money_1, %Money{currency: same_currency} = money_2) do
+  def max!(money_1, money_2) do
     case compare(money_1, money_2) do
       :lt -> money_2
       :eq -> money_2
       :gt -> money_1
       {:error, {exception, reason}} -> raise exception, reason
     end
-  end
-
-  def max!(%Money{currency: code_a}, %Money{currency: code_b}) do
-    {exception, reason} = compare_error(code_a, code_b)
-    raise exception, reason
   end
 
   @doc """
@@ -1886,17 +1868,31 @@ defmodule Money do
         %__MODULE__{currency: same_currency} = minimum,
         %__MODULE__{currency: same_currency} = maximum
       ) do
-    if compare(minimum, maximum) == :lt do
-      Money.max(minimum, Money.min!(maximum, money))
-    else
-      {:error,
-       {ArgumentError,
-        "Minimum must be less than maximum. Found #{inspect(minimum)} and #{inspect(maximum)}"}}
+    case compare(minimum, maximum) do
+      :lt -> clamp_between(money, minimum, maximum)
+      {:error, reason} -> {:error, reason}
+      _order -> {:error, {ArgumentError, minimum_message(minimum, maximum)}}
     end
   end
 
   def clamp(%Money{currency: code_a}, %Money{currency: code_b}, %Money{currency: code_c}) do
     {:error, compare_error(code_a, code_b, code_c)}
+  end
+
+  def clamp(money, minimum, maximum) do
+    {:error,
+     {Money.Invalid,
+      "Cannot clamp #{inspect(money)} between #{inspect(minimum)} and #{inspect(maximum)}"}}
+  end
+
+  defp clamp_between(money, minimum, maximum) do
+    with {:ok, upper} <- Money.min(maximum, money) do
+      Money.max(minimum, upper)
+    end
+  end
+
+  defp minimum_message(minimum, maximum) do
+    "Minimum must be less than maximum. Found #{inspect(minimum)} and #{inspect(maximum)}"
   end
 
   @doc """
@@ -1940,22 +1936,11 @@ defmodule Money do
   @spec clamp!(money :: Money.t(), minimum :: Money.t(), maximum :: Money.t()) ::
           Money.t() | no_return()
 
-  def clamp!(
-        %__MODULE__{currency: same_currency} = money,
-        %__MODULE__{currency: same_currency} = minimum,
-        %__MODULE__{currency: same_currency} = maximum
-      ) do
-    if compare(minimum, maximum) == :lt do
-      Money.max!(minimum, Money.min!(maximum, money))
-    else
-      raise ArgumentError,
-            "Minimum must be less than maximum. Found #{inspect(minimum)} and #{inspect(maximum)}"
+  def clamp!(money, minimum, maximum) do
+    case clamp(money, minimum, maximum) do
+      {:ok, clamped} -> clamped
+      {:error, {exception, reason}} -> raise exception, reason
     end
-  end
-
-  def clamp!(%Money{currency: code_a}, %Money{currency: code_b}, %Money{currency: code_c}) do
-    {exception, reason} = compare_error(code_a, code_b, code_c)
-    raise exception, reason
   end
 
   @doc """
@@ -2001,17 +1986,20 @@ defmodule Money do
         %__MODULE__{currency: same_currency} = minimum,
         %__MODULE__{currency: same_currency} = maximum
       ) do
-    if compare(minimum, maximum) in [:lt, :eq] do
-      compare(money, minimum) in [:gt, :eq] && compare(money, maximum) in [:lt, :eq]
-    else
-      raise ArgumentError,
-            "Minimum must be less than maximum. Found #{inspect(minimum)} and #{inspect(maximum)}"
+    case compare(minimum, maximum) do
+      order when order in [:lt, :eq] -> in_range?(money, minimum, maximum)
+      {:error, {exception, reason}} -> raise exception, reason
+      :gt -> raise ArgumentError, minimum_message(minimum, maximum)
     end
   end
 
   def within?(%Money{currency: code_a}, %Money{currency: code_b}, %Money{currency: code_c}) do
     {exception, reason} = compare_error(code_a, code_b, code_c)
     raise exception, reason
+  end
+
+  defp in_range?(money, minimum, maximum) do
+    compare!(money, minimum) in [:gt, :eq] and compare!(money, maximum) in [:lt, :eq]
   end
 
   @doc """
@@ -2284,15 +2272,39 @@ defmodule Money do
   @spec compare(money_1 :: Money.t(), money_2 :: Money.t()) ::
           :gt | :eq | :lt | {:error, {module(), String.t()}}
 
-  def compare(%Money{currency: same_currency, amount: amount_a}, %Money{
-        currency: same_currency,
-        amount: amount_b
-      }) do
-    Decimal.compare(amount_a, amount_b)
+  def compare(money_1, money_2) do
+    case Money.Arithmetic.compare_money(money_1, money_2) do
+      {:ok, order} -> order
+      {:error, reason} -> comparison_error(reason, money_1, money_2)
+    end
   end
 
-  def compare(%Money{currency: code_a}, %Money{currency: code_b}) do
+  # ±Infinity, and amounts whose exponents lie beyond Decimal's default
+  # context, are compared by Decimal, which refuses NaN.
+  defp comparison_error(reason, %Money{amount: amount_a}, %Money{amount: amount_b})
+       when reason in [:special_amount, :exponent_out_of_range] do
+    case decimal_result(fn -> Decimal.compare(amount_a, amount_b) end, "Cannot compare monies") do
+      {:ok, order} -> order
+      error -> error
+    end
+  end
+
+  defp comparison_error({:different_currencies, code_a, code_b}, _money_1, _money_2) do
     {:error, compare_error(code_a, code_b)}
+  end
+
+  defp comparison_error(:invalid_amount, money_1, money_2) do
+    {:error,
+     {Money.InvalidAmountError,
+      "Cannot compare amount #{inspect(invalid_amount(money_1, money_2))}"}}
+  end
+
+  defp comparison_error(:not_money, money_1, money_2) do
+    {:error, {Money.Invalid, "Cannot compare #{inspect(money_1)} and #{inspect(money_2)}"}}
+  end
+
+  defp comparison_error(reason, _money_1, _money_2) do
+    {:error, {ArgumentError, "Cannot compare monies: #{arithmetic_reason(reason)}"}}
   end
 
   defp compare_error(code_a, code_b) do
@@ -2328,7 +2340,7 @@ defmodule Money do
 
   """
   @spec compare!(Money.t(), Money.t()) :: :lt | :eq | :gt | no_return()
-  def compare!(%Money{} = money_1, %Money{} = money_2) do
+  def compare!(money_1, money_2) do
     case compare(money_1, money_2) do
       {:error, {exception, reason}} -> raise exception, reason
       result -> result
@@ -2370,19 +2382,13 @@ defmodule Money do
   """
   @spec cmp(money_1 :: Money.t(), money_2 :: Money.t()) ::
           -1 | 0 | 1 | {:error, {module(), String.t()}}
-  def cmp(%Money{currency: same_currency} = money_1, %Money{currency: same_currency} = money_2) do
+  def cmp(money_1, money_2) do
     case compare(money_1, money_2) do
       :lt -> -1
       :eq -> 0
       :gt -> 1
+      {:error, reason} -> {:error, reason}
     end
-  end
-
-  def cmp(%Money{currency: code_a}, %Money{currency: code_b}) do
-    {:error,
-     {ArgumentError,
-      "Cannot compare monies with different currencies. " <>
-        "Received #{inspect(code_a)} and #{inspect(code_b)}."}}
   end
 
   @doc """
@@ -2406,7 +2412,7 @@ defmodule Money do
 
   """
   @spec cmp!(Money.t(), Money.t()) :: -1 | 0 | 1 | no_return()
-  def cmp!(%Money{} = money_1, %Money{} = money_2) do
+  def cmp!(money_1, money_2) do
     case cmp(money_1, money_2) do
       {:error, {exception, reason}} -> raise exception, reason
       result -> result

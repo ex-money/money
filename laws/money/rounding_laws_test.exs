@@ -10,7 +10,8 @@ defmodule Money.RoundingLawsTest do
   # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
   # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
   # core of `Money.put_fraction/2`: P1; for `Money.Arithmetic.add/2`,
-  # `sub/2` and `mult/2`: A1; and for `Money.Arithmetic.div/2`: A3. The
+  # `sub/2` and `mult/2`: A1; for `add_money/2` and `sub_money/2`: A2; for
+  # `compare_money/2`: C1 and C2; and for `Money.Arithmetic.div/2`: A3. The
   # lemmas they use are in `rounding_lemmas/`: `RoundingLemmas.lean`,
   # `SplittingLemmas.lean`, `SpreadingLemmas.lean`, `IntegerLemmas.lean`,
   # `FractionLemmas.lean` and `DivisionLemmas.lean`.
@@ -556,6 +557,29 @@ defmodule Money.RoundingLawsTest do
 
   def operand_decimal({sign, coef, exp}) do
     decimal(sign, coef, exp)
+  end
+
+  # C2: the order of two operands' exact values, compared as integers at
+  # the smaller exponent.
+  def exact_order({left_sign, left_coef, left_exp}, {right_sign, right_coef, right_exp}) do
+    lowest = min(left_exp, right_exp)
+
+    integer_order(
+      value_at(left_sign, left_coef, left_exp, lowest),
+      value_at(right_sign, right_coef, right_exp, lowest)
+    )
+  end
+
+  def integer_order(left, right) when left < right do
+    :lt
+  end
+
+  def integer_order(left, right) when left > right do
+    :gt
+  end
+
+  def integer_order(_left, _right) do
+    :eq
   end
 
   laws "rounding" do
@@ -1598,6 +1622,88 @@ defmodule Money.RoundingLawsTest do
         simp [«arithmetic_refuses_currencies:ensures/6», Arithmetic.«add_money/2»,
           Arithmetic.«sub_money/2», «money/3», operands]
         """
+
+    # C1: two monies of different currencies are never compared, whatever
+    # their amounts and format options.
+    law comparison_refuses_currencies(
+          left_currency,
+          left_amount,
+          left_options,
+          right_currency,
+          right_amount,
+          right_options
+        ),
+        requires: left_currency != right_currency,
+        ensures:
+          Arithmetic.compare_money(
+            money(left_currency, left_amount, left_options),
+            money(right_currency, right_amount, right_options)
+          ) == {:error, {:different_currencies, left_currency, right_currency}},
+        proof: ~LEAN"""
+        have unequal : Erlang.erlang.«/=/2» left_currency right_currency = .ok Lynx.Term.true := by
+          simpa [«comparison_refuses_currencies:requires/6»] using requires
+        have operands : Arithmetic.«money_operands/2»
+            (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", left_currency),
+              (.atom "amount", left_amount), (.atom "format_options", left_options)])
+            (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", right_currency),
+              (.atom "amount", right_amount), (.atom "format_options", right_options)]) =
+            .ok (.tuple #[.atom "error",
+              .tuple #[.atom "different_currencies", left_currency, right_currency]]) := by
+          unfold Arithmetic.«money_operands/2»
+          simp [Lynx.Term.getMapKeys, unequal]
+        simp [«comparison_refuses_currencies:ensures/6», Arithmetic.«compare_money/2», «money/3»,
+          operands]
+        """
+
+    # C2: two monies of one currency, with finite amounts in range, are
+    # ordered as their exact values, whatever their format options.
+    law comparison_orders(currency, left, left_options, right, right_options),
+      requires: operand?(left) and operand?(right),
+      ensures:
+        Arithmetic.compare_money(
+          money(currency, operand_decimal(left), left_options),
+          money(currency, operand_decimal(right), right_options)
+        ) == {:ok, exact_order(left, right)},
+      proof: ~LEAN"""
+      simp only [«comparison_orders:requires/5», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨left_operand, right_operand⟩ := requires
+      obtain ⟨sa, ca, ea, rfl, signed_a, nonneg_a, low_a, high_a⟩ := operand_of left_operand
+      obtain ⟨sb, cb, eb, rfl, signed_b, nonneg_b, low_b, high_b⟩ := operand_of right_operand
+      have same : Erlang.erlang.«/=/2» currency currency = .ok Lynx.Term.false := by
+        have equal := Erlang.erlang.«==/2_self» currency
+        simp only [Erlang.erlang.«==/2»] at equal
+        simp only [Erlang.erlang.«/=/2»]
+        split <;> simp_all [Lynx.Term.true, Lynx.Term.false]
+      have operands : Arithmetic.«money_operands/2»
+          (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", currency),
+            (.atom "amount", decimalTerm sa ca ea), (.atom "format_options", left_options)])
+          (.map [(.atom "__struct__", .atom "Elixir.Money"), (.atom "currency", currency),
+            (.atom "amount", decimalTerm sb cb eb), (.atom "format_options", right_options)]) =
+          .ok (.tuple #[.atom "ok", .tuple #[currency, decimalTerm sa ca ea, decimalTerm sb cb eb,
+            right_options]]) := by
+        unfold Arithmetic.«money_operands/2»
+        simp [Lynx.Term.getMapKeys, decimalTerm, same, Erlang.erlang.«and/2»]
+      have keys_a : Lynx.Term.getMapKeys [.atom "__struct__", .atom "exp"] (decimalTerm sa ca ea) =
+          [.atom "Elixir.Decimal", .integer ea] := by
+        simp [Lynx.Term.getMapKeys, decimalTerm]
+      have keys_b : Lynx.Term.getMapKeys [.atom "__struct__", .atom "exp"] (decimalTerm sb cb eb) =
+          [.atom "Elixir.Decimal", .integer eb] := by
+        simp [Lynx.Term.getMapKeys, decimalTerm]
+      have left := check_operand_eval sa ca ea signed_a nonneg_a low_a high_a
+      have right := check_operand_eval sb cb eb signed_b nonneg_b low_b high_b
+      have scaled_a := signed_coef_eval sa ca ea (min ea eb) (by omega)
+      have scaled_b := signed_coef_eval sb cb eb (min ea eb) (by omega)
+      have value_a := value_at_eval sa ca ea (min ea eb) (by omega)
+      have value_b := value_at_eval sb cb eb (min ea eb) (by omega)
+      simp [«comparison_orders:ensures/5», «money/3», «operand_decimal/1», decimal_eval,
+        Arithmetic.«compare_money/2», operands, Arithmetic.«compare/2», keys_a, keys_b, left, right,
+        scaled_a, scaled_b, Arithmetic.«order/2», «exact_order/2», «integer_order/2», value_a,
+        value_b]
+      generalize sa * ca * 10 ^ (ea - min ea eb).toNat = x
+      generalize sb * cb * 10 ^ (eb - min ea eb).toNat = y
+      by_cases lt : x < y <;> by_cases gt : y < x <;> simp [lt, gt]
+      """
 
     law arithmetic_div_half_unit(left, right),
       requires: operand?(left) and operand?(right) and elem(right, 1) > 0,
