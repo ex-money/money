@@ -122,4 +122,149 @@ theorem currency_increment_out (c x : Term) : IncrementOut («currency_increment
     | skip
   done
 
+theorem digits_true (t : Term) (h : «digits?/1» t = .ok (.atom "true")) :
+    ∃ n, t = .integer n ∧ 0 ≤ n ∧ n ≤ 6143 := by
+  cases t <;> simp [«digits?/1»] at h
+  exact ⟨_, rfl, by omega, by omega⟩
+
+theorem increment_true (t : Term) (h : «increment?/1» t = .ok (.atom "true")) :
+    t = .atom "nil" ∨ ∃ n, t = .integer n ∧ 0 ≤ n := by
+  cases t <;> simp [«increment?/1», Erlang.erlang.«==/2»] at h
+  all_goals simp_all
+  done
+
+theorem iso_true (t : Term)
+    (h : Lynx.Except.orElse (Erlang.erlang.«==/2» t (.atom "nil")) («digits?/1» t) =
+      .ok (.atom "true")) :
+    t = .atom "nil" ∨ ∃ n, t = .integer n ∧ 0 ≤ n ∧ n ≤ 6143 := by
+  cases t <;> simp [«digits?/1», Erlang.erlang.«==/2»] at h
+  all_goals simp_all
+  done
+
+/-- A digits field of a shaped currency: from 0 to 6143. -/
+def DigitsField (l : Option Term) : Prop :=
+  ∃ n, l = some (.integer n) ∧ 0 ≤ n ∧ n ≤ 6143
+
+/-- The ISO digits of a shaped currency: `nil` or a digits field. -/
+def IsoField (l : Option Term) : Prop :=
+  l = some (.atom "nil") ∨ DigitsField l
+
+/-- An increment field of a shaped currency: `nil` or a non-negative integer. -/
+def IncrementField (l : Option Term) : Prop :=
+  l = some (.atom "nil") ∨ ∃ n, l = some (.integer n) ∧ 0 ≤ n
+
+/-- A shaped currency is a `%Localize.Currency{}` map whose fields are in range. -/
+theorem shaped_map (c : Term) (h : «currency_shaped?/1» c = .ok (.atom "true")) :
+    ∃ entries, c = .map entries ∧
+      Term.mapLookup entries (.atom "__struct__") = some (.atom "Elixir.Localize.Currency") ∧
+      DigitsField (Term.mapLookup entries (.atom "digits")) ∧
+      DigitsField (Term.mapLookup entries (.atom "cash_digits")) ∧
+      IsoField (Term.mapLookup entries (.atom "iso_digits")) ∧
+      IncrementField (Term.mapLookup entries (.atom "rounding")) ∧
+      IncrementField (Term.mapLookup entries (.atom "cash_rounding")) := by
+  cases c
+  case map entries =>
+    refine ⟨entries, rfl, ?_⟩
+    simp [«currency_shaped?/1», Term.getMapKeys_map] at h
+    generalize Term.mapLookup entries (.atom "__struct__") = S at h ⊢
+    generalize Term.mapLookup entries (.atom "cash_digits") = CD at h ⊢
+    generalize Term.mapLookup entries (.atom "cash_rounding") = CR at h ⊢
+    generalize Term.mapLookup entries (.atom "digits") = D at h ⊢
+    generalize Term.mapLookup entries (.atom "iso_digits") = I at h ⊢
+    generalize Term.mapLookup entries (.atom "rounding") = R at h ⊢
+    cases S <;> cases CD <;> cases CR <;> cases D <;> cases I <;> cases R <;> simp at h
+    rename_i s cd cr d i r
+    split at h
+    · rename_i heq
+      simp only [List.cons.injEq, and_true] at heq
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := heq
+      simp only [Lynx.Except.andAlso_eq_true] at h
+      obtain ⟨⟨⟨⟨digits, cash⟩, iso⟩, rounding⟩, cashRounding⟩ := h
+      obtain ⟨n1, rfl, l1, h1⟩ := digits_true _ digits
+      obtain ⟨n2, rfl, l2, h2⟩ := digits_true _ cash
+      refine ⟨rfl, ⟨n1, rfl, l1, h1⟩, ⟨n2, rfl, l2, h2⟩, ?_, ?_, ?_⟩
+      · rcases iso_true _ iso with rfl | ⟨n, rfl, l, h⟩
+        · exact Or.inl rfl
+        · exact Or.inr ⟨n, rfl, l, h⟩
+      · rcases increment_true _ rounding with rfl | ⟨n, rfl, l⟩
+        · exact Or.inl rfl
+        · exact Or.inr ⟨n, rfl, l⟩
+      · rcases increment_true _ cashRounding with rfl | ⟨n, rfl, l⟩
+        · exact Or.inl rfl
+        · exact Or.inr ⟨n, rfl, l⟩
+    · simp at h
+  all_goals simp [«currency_shaped?/1», Term.getMapKeys] at h
+
+/-- A valid `:currency_digits` choice. -/
+def ChoiceValid (choice : Term) : Prop :=
+  choice = .atom "iso" ∨ choice = .atom "accounting" ∨ choice = .atom "cash" ∨
+    choice = .atom "nil" ∨ ∃ n, choice = .integer n ∧ 0 ≤ n ∧ n ≤ 6143
+
+/-- On a shaped currency every valid choice gives digits. -/
+theorem shaped_digits (entries : List (Term × Term)) (choice : Term)
+    (struct : Term.mapLookup entries (.atom "__struct__") = some (.atom "Elixir.Localize.Currency"))
+    (digits : DigitsField (Term.mapLookup entries (.atom "digits")))
+    (cash : DigitsField (Term.mapLookup entries (.atom "cash_digits")))
+    (iso : IsoField (Term.mapLookup entries (.atom "iso_digits")))
+    (valid : ChoiceValid choice) :
+    ∃ n, «currency_digits/2» (.map entries) choice = .ok (.tuple #[.atom "ok", .integer n]) := by
+  obtain ⟨d, hd, _, _⟩ := digits
+  obtain ⟨c, hc, _, _⟩ := cash
+  rcases iso with hi | ⟨i, hi, _, _⟩ <;>
+    rcases valid with rfl | rfl | rfl | rfl | ⟨n, rfl, _, _⟩ <;>
+    simp [«currency_digits/2», Term.getMapKeys_map, «checked_digits/1», «chosen_digits/1», *]
+
+/-- On a shaped currency every choice gives a positive increment. -/
+theorem shaped_increment (entries : List (Term × Term)) (choice : Term)
+    (struct : Term.mapLookup entries (.atom "__struct__") = some (.atom "Elixir.Localize.Currency"))
+    (rounding : IncrementField (Term.mapLookup entries (.atom "rounding")))
+    (cash : IncrementField (Term.mapLookup entries (.atom "cash_rounding"))) :
+    ∃ n, 0 < n ∧
+      «currency_increment/2» (.map entries) choice = .ok (.tuple #[.atom "ok", .integer n]) := by
+  have field : ∀ l : Option Term, IncrementField l → ∀ t, l = some t →
+      ∃ n, 0 < n ∧ «checked_increment/1» t = .ok (.tuple #[.atom "ok", .integer n]) := by
+    intro l hl t ht
+    rcases hl with hl | ⟨m, hl, low⟩ <;> rw [hl] at ht <;> cases ht
+    · exact ⟨1, by omega, by simp [«checked_increment/1»]⟩
+    · by_cases zero : m = 0
+      · subst zero
+        exact ⟨1, by omega, by simp [«checked_increment/1»]⟩
+      · exact ⟨m, by omega, by simp [«checked_increment/1», zero, show 0 < m by omega]⟩
+  have present : ∀ l : Option Term, IncrementField l → ∃ t, l = some t := by
+    intro l hl
+    rcases hl with hl | ⟨m, hl, _⟩
+    · exact ⟨_, hl⟩
+    · exact ⟨_, hl⟩
+  by_cases cashChoice : choice = .atom "cash"
+  · subst cashChoice
+    obtain ⟨t, ht⟩ := present _ cash
+    obtain ⟨n, positive, hn⟩ := field _ cash t ht
+    exact ⟨n, positive, by simp [«currency_increment/2», Term.getMapKeys_map, struct, ht, hn]⟩
+  · obtain ⟨t, ht⟩ := present _ rounding
+    obtain ⟨n, positive, hn⟩ := field _ rounding t ht
+    refine ⟨n, positive, ?_⟩
+    unfold «currency_increment/2»
+    split
+    · exact absurd rfl cashChoice
+    · simp [Term.getMapKeys_map, struct, ht, hn]
+
+theorem choice_valid (t : Term) (h : «choice?/1» t = .ok (.atom "true")) : ChoiceValid t := by
+  cases t <;> simp [«choice?/1»] at h
+  case atom name =>
+    simp only [ChoiceValid, Term.atom.injEq, reduceCtorEq, false_and, exists_false, or_false]
+    refine Classical.byContradiction fun hn => ?_
+    simp only [not_or] at hn
+    exact hn.2.2.2 (h hn.1 hn.2.1 hn.2.2.1)
+  all_goals simp_all [ChoiceValid]
+
+theorem mode_valid (t : Term) (h : «mode?/1» t = .ok (.atom "true")) :
+    t = .atom "down" ∨ t = .atom "half_up" ∨ t = .atom "half_even" ∨ t = .atom "ceiling" ∨
+      t = .atom "floor" ∨ t = .atom "half_down" ∨ t = .atom "up" := by
+  cases t <;> simp [«mode?/1»] at h
+  rename_i name
+  simp only [Term.atom.injEq]
+  refine Classical.byContradiction fun hn => ?_
+  simp only [not_or] at hn
+  exact hn.2.2.2.2.2.2 (h hn.1 hn.2.1 hn.2.2.1 hn.2.2.2.1 hn.2.2.2.2.1 hn.2.2.2.2.2.1)
+
 end Elixir.Money.RoundingLawsTest

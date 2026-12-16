@@ -221,6 +221,21 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  # R1 over options: a valid `:currency_digits` choice.
+  def choice?(choice) do
+    choice in [:iso, :accounting, :cash, nil] or
+      (is_integer(choice) and choice >= 0 and choice <= 6143)
+  end
+
+  # R1 over options: rounding terms, not an error.
+  def succeeded?({:ok, {_digits, _increment, _mode}}) do
+    true
+  end
+
+  def succeeded?(_result) do
+    false
+  end
+
   # R1: a finite decimal, as `round_decimal/4` reads one.
   def finite?(%Decimal{sign: sign, coef: coef, exp: exp}) do
     sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp)
@@ -827,6 +842,27 @@ defmodule Money.RoundingLawsTest do
             increment, «terms_or_reason?/1»]
       · simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, digits,
           «terms_or_reason?/1»]
+      """
+
+    # R1 over options: a well-formed currency with a valid digits choice
+    # and rounding mode always gives rounding terms.
+    law rounding_terms_succeeds(currency, choice, mode),
+      requires: Rounding.currency_shaped?(currency) and choice?(choice) and mode?(mode),
+      ensures:
+        succeeded?(Rounding.rounding_terms(currency, currency_digits: choice, rounding_mode: mode)),
+      proof: ~LEAN"""
+      simp only [«rounding_terms_succeeds:requires/3», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨shaped, chosen⟩, moded⟩ := requires
+      obtain ⟨entries, rfl, struct, digits, cash, iso, rounding, cashRounding⟩ :=
+        shaped_map currency shaped
+      obtain ⟨n, hn⟩ := shaped_digits entries choice struct digits cash iso (choice_valid choice chosen)
+      obtain ⟨i, positive, hi⟩ := shaped_increment entries choice struct rounding cashRounding
+      have different : Erlang.erlang.«=:=/2» (.atom "rounding_mode") (.atom "currency_digits") =
+          .ok (.atom "false") := by rfl
+      rcases mode_valid mode moded with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simp [«rounding_terms_succeeds:ensures/3», Rounding.«rounding_terms/2», Rounding.«option/3»,
+          hn, hi, different, «succeeded?/1»]
       """
 
     law round_decimal_chooses_neighbour(sign, coef, exp, digits, increment, mode),

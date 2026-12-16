@@ -197,6 +197,8 @@ The spike set this up on this branch, following Localize:
 
 ### Done
 
+* [x] **Prove valid options succeed** — `rounding_terms_succeeds/3`: on a currency for which `currency_shaped?/1` holds, any valid `:currency_digits` choice and rounding mode give rounding terms, never an error; with `rounding_terms_total/2` and the data test over CLDR, R1 covers the options. 2026-12-16, branch `formal-verification`.
+
 * [x] **Resolve options in the core and prove R1 over them** — `Money.Rounding.rounding_terms/2` chooses the digits, increment and mode from a `%Localize.Currency{}` and the options, errors as data, for `round/2`, `split/3`, `spread/3` and `to_integer_exp/2`; `currency_shaped?/1` holds for every CLDR currency (data test). Law `rounding_terms_total/2`: for any currency and options term, usable terms or an error, never an exception (`OptionLemmas.lean`). 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove R1 for invalid amounts** — `round_decimal_refuses_invalid_amounts/4`: an amount that is not a finite decimal, whatever term it is and whatever the other arguments, gives NaN back unchanged or an error. With `round_decimal_shaped/6`, `round_decimal_refuses_large_exponents/6` and `round_decimal_refuses_invalid_arguments/6`, `round_decimal/4` never raises. 2026-12-16, branch `formal-verification`.
