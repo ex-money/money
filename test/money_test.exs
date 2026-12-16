@@ -262,6 +262,130 @@ defmodule MoneyTest do
     assert Money.abs(Money.new(:USD, 100)) == Money.new(:USD, 100)
   end
 
+  describe "predicates on invalid input" do
+    test "raise ArgumentError for what is not a money with a Decimal amount" do
+      one = Money.new(:USD, 1)
+
+      for bad <- [1, nil, :USD, "x", %{}, %Money{currency: :USD, amount: 1}] do
+        for {function, call} <- [
+              {"zero?/1", fn -> Money.zero?(bad) end},
+              {"positive?/1", fn -> Money.positive?(bad) end},
+              {"negative?/1", fn -> Money.negative?(bad) end},
+              {"integer?/1", fn -> Money.integer?(bad) end},
+              {"equal?/2", fn -> Money.equal?(bad, one) end},
+              {"equal?/2", fn -> Money.equal?(one, bad) end}
+            ] do
+          message = "Money.#{function} expects a money with a Decimal amount. Found #{inspect(bad)}"
+          assert_raise ArgumentError, message, call
+        end
+      end
+    end
+
+    test "within?/3 raises ArgumentError for what it cannot compare" do
+      one = Money.new(:USD, 1)
+      two = Money.new(:USD, 2)
+
+      assert_raise ArgumentError,
+                   "Money.within?/3 expects three monies. Found 1, " <>
+                     "Money.new(:USD, \"1\") and Money.new(:USD, \"2\")",
+                   fn ->
+                     Money.within?(1, one, two)
+                   end
+
+      assert_raise ArgumentError, ~r/Cannot compare amount 1/, fn ->
+        Money.within?(%Money{currency: :USD, amount: 1}, one, two)
+      end
+
+      assert_raise ArgumentError, ~r/Minimum must be less than maximum/, fn ->
+        Money.within?(one, two, one)
+      end
+    end
+
+    test "answer for every valid amount" do
+      assert Money.zero?(Money.new(:USD, "-0.00"))
+      refute Money.zero?(%Money{currency: :USD, amount: Decimal.new("NaN")})
+      assert Money.positive?(%Money{currency: :USD, amount: Decimal.new("Infinity")})
+      refute Money.positive?(%Money{currency: :USD, amount: Decimal.new("NaN")})
+      refute Money.positive?(Money.new(:USD, 0))
+      assert Money.negative?(Money.new(:USD, "-0.01"))
+      refute Money.negative?(%Money{currency: :USD, amount: Decimal.new("-NaN")})
+      refute Money.negative?(Money.new(:USD, "-0"))
+      assert Money.positive?(%Money{currency: :NOPE, amount: Decimal.new(1)})
+      refute Money.equal?(Money.new(:USD, 1), Money.new(:EUR, 1))
+    end
+  end
+
+  describe "accessors on invalid input" do
+    test "return errors for what is not a money" do
+      assert Money.to_decimal(1) == {:error, {Money.Invalid, "Cannot take the amount of 1"}}
+
+      assert Money.to_currency_code(nil) ==
+               {:error, {Money.Invalid, "Cannot take the currency code of nil"}}
+
+      assert Money.normalize(:USD) == {:error, {Money.Invalid, "Cannot normalize :USD"}}
+
+      assert Money.normalize(%Money{currency: :USD, amount: 1}) ==
+               {:error, {Money.InvalidAmountError, "Cannot normalize amount 1"}}
+
+      assert Money.put_format_options("x", []) ==
+               {:error, {Money.Invalid, "Cannot put format options on \"x\""}}
+
+      assert Money.put_format_options(Money.new(:USD, 1), :bogus) ==
+               {:error, {ArgumentError, "Invalid options. Found :bogus"}}
+    end
+  end
+
+  describe "constructors and conversions on invalid input" do
+    test "return errors where they raised" do
+      one = Money.new(:USD, 1)
+      rates = %{USD: Decimal.new(1), EUR: Decimal.new(2)}
+      invalid_options = {:error, {ArgumentError, "Invalid options. Found :bogus"}}
+
+      assert Money.new(:USD, 1, :bogus) == invalid_options
+      assert Money.zero(:USD, :bogus) == invalid_options
+      assert Money.parse("USD 1", :bogus) == invalid_options
+      assert Money.from_integer(100, :USD, :bogus) == invalid_options
+      assert Money.from_float(:USD, 1.5, :bogus) == invalid_options
+      assert Money.to_string(one, :bogus) == invalid_options
+      assert Money.localize(one, :bogus) == invalid_options
+
+      assert Money.from_integer(1.5, :USD) ==
+               {:error,
+                {Money.InvalidAmountError,
+                 "Cannot create money from 1.5: an integer amount is expected"}}
+
+      assert Money.from_float(:USD, 1) ==
+               {:error,
+                {Money.InvalidAmountError,
+                 "Cannot create money from :USD and 1: a float amount is expected"}}
+
+      assert {:error, {Money.UnknownCurrencyError, _message}} = Money.from_float(1, 1.5)
+
+      assert Money.to_string(1) == {:error, {Money.Invalid, "Cannot format 1"}}
+
+      assert Money.to_string(%Money{currency: :USD, amount: nil}) ==
+               {:error, {Money.InvalidAmountError, "Amount cannot be converted to a number: nil"}}
+
+      assert Money.localize(1) == {:error, {Money.Invalid, "Cannot localize 1"}}
+      assert Money.to_currency(1, :EUR, rates) == {:error, {Money.Invalid, "Cannot convert 1"}}
+
+      assert Money.to_currency(%Money{currency: :USD, amount: nil}, :EUR, rates) ==
+               {:error, {Money.InvalidAmountError, "Amount cannot be converted to a number: nil"}}
+
+      assert {:error, {Money.UnknownCurrencyError, _message}} =
+               Money.to_currency(one, 1.5, rates)
+
+      assert Money.to_currency(one, :EUR, 1) ==
+               {:error, {ArgumentError, "Invalid exchange rates. Found 1"}}
+
+      assert Money.cross_rate(:USD, :EUR, :bogus) ==
+               {:error, {ArgumentError, "Invalid exchange rates. Found :bogus"}}
+
+      assert Money.cross_rate(:USD, :EUR, {:error, {Money.ExchangeRateError, "none"}}) ==
+               {:error, {Money.ExchangeRateError, "none"}}
+    end
+  end
+
   describe "negate/1 and abs/1" do
     test "are exact for amounts of any width and ignore the caller's context" do
       amount = %Decimal{sign: -1, coef: Integer.pow(10, 40) + 1, exp: -2}

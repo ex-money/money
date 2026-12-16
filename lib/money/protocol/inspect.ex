@@ -4,6 +4,13 @@ defimpl Inspect, for: Money do
   # `:digital_token` is an optional dependency. See `Money` for context.
   @compile {:no_warn_undefined, DigitalToken}
 
+  # A money whose amount is not a Decimal cannot be written as
+  # `Money.new/3`, so it is shown as the struct it is, for the error
+  # messages that name it.
+  def inspect(%Money{amount: amount} = money, opts) when not is_struct(amount, Decimal) do
+    Inspect.Any.inspect(money, opts)
+  end
+
   def inspect(%Money{currency: token_id} = money, opts) when is_digital_token(token_id) do
     money
     |> Map.put(:currency, token_name(token_id))

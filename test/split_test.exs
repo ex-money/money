@@ -95,6 +95,10 @@ defmodule Money.SplitTest do
     assert failures == []
   end
 
+  test "Money.split/3 returns an error for what is not a money" do
+    assert Money.split(1, 3) == {:error, {Money.Invalid, "Cannot split 1"}}
+  end
+
   test "Money.split/3 truncates the share whatever the rounding mode" do
     for mode <- Money.RoundingOracle.modes() do
       assert Money.split(Money.new(:USD, 200), 3, rounding_mode: mode) ==

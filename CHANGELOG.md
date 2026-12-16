@@ -34,6 +34,10 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.to_integer_exp/2`, through the new `Money.Rounding.integer_exp_decimal/4`, and `Money.normalize/1` keep every digit of an amount wider than 34 digits and no longer follow the caller's `Decimal.Context` (USD 10^40 + 0.125 lost its 12 cents). `Money.to_integer_exp/2` returns an error for a NaN amount and a value that is not a money, where it raised.
 
+* `Money.zero?/1`, `positive?/1`, `negative?/1`, `integer?/1`, `equal?/2` and `within?/3` raise `ArgumentError` naming the value for anything that is not a money with a Decimal amount; `equal?/2` returned `false` for a non-money. `zero?/1`, `positive?/1` and `negative?/1` read the amount alone, so an unknown currency no longer makes them `false`.
+
+* `Money.new/3`, `from_integer/3`, `from_float/3`, `parse/2`, `to_string/2`, `localize/2`, `split/3`, `to_currency/3`, `cross_rate/3`, `zero/2`, `to_decimal/1`, `to_currency_code/1`, `normalize/1` and `put_format_options/2` return `{:error, {exception, message}}` for invalid arguments where they raised, and a money whose amount is not a Decimal inspects as its struct.
+
 * `Money.negate/1`, `negate!/1` and `abs/1` are exact through the new `Money.Arithmetic.negate_money/1` and `abs_money/1`, where they rounded to the caller's `Decimal.Context` and lost digits of amounts wider than 34. They return `{:error, {exception, message}}` for what is not a money, where they raised.
 
 * `Money.sum/2` returns `{:error, {exception, message}}` where it raised: for an empty list, a value that is not a money, and an add error before the last money. It adds monies of one currency exactly through the new `Money.Arithmetic.sum_money/1`.

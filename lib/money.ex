@@ -208,6 +208,10 @@ defmodule Money do
 
   def new(currency_code, amount, options \\ [])
 
+  def new(_currency_code, _amount, options) when not is_list(options) do
+    {:error, invalid_options_error(options)}
+  end
+
   # For integer amounts
 
   def new(currency_code, amount, options)
@@ -444,6 +448,10 @@ defmodule Money do
 
   def from_float(currency_code, amount, options \\ [])
 
+  def from_float(_currency_code, _amount, options) when not is_list(options) do
+    {:error, invalid_options_error(options)}
+  end
+
   def from_float(currency_code, amount, options)
       when (is_binary(currency_code) or is_atom(currency_code)) and is_float(amount) do
     if Localize.Utils.Digits.number_of_digits(amount) <= @max_precision_allowed do
@@ -461,6 +469,21 @@ defmodule Money do
   def from_float(amount, currency_code, options)
       when (is_binary(currency_code) or is_atom(currency_code)) and is_float(amount) do
     from_float(currency_code, amount, options)
+  end
+
+  def from_float(currency_code, amount, _options) when is_float(amount) do
+    {:error, unknown_currency_error(currency_code)}
+  end
+
+  def from_float(amount, currency_code, _options) when is_float(amount) do
+    {:error, unknown_currency_error(currency_code)}
+  end
+
+  def from_float(param_a, param_b, _options) do
+    {:error,
+     {Money.InvalidAmountError,
+      "Cannot create money from #{inspect(param_a)} and #{inspect(param_b)}: " <>
+        "a float amount is expected"}}
   end
 
   @doc """
@@ -525,14 +548,25 @@ defmodule Money do
 
   ### Returns
 
-  * a `t:Money.t/0` with the given format options applied.
+  * a `t:Money.t/0` with the given format options applied, or
+
+  * `{:error, {exception, message}}` if `money` is not a money or
+    `options` is not a list.
 
   """
 
   @doc since: "5.5.0"
-  @spec put_format_options(Money.t(), Keyword.t()) :: Money.t()
+  @spec put_format_options(Money.t(), Keyword.t()) :: Money.t() | {:error, {module(), String.t()}}
   def put_format_options(%Money{} = money, options) when is_list(options) do
     %{money | format_options: options}
+  end
+
+  def put_format_options(%Money{}, options) do
+    {:error, invalid_options_error(options)}
+  end
+
+  def put_format_options(money, _options) do
+    {:error, invalid_error(:not_money, "put format options on", money)}
   end
 
   @doc """
@@ -665,7 +699,13 @@ defmodule Money do
   @spec parse(String.t(), Keyword.t()) ::
           Money.t() | {:error, {module(), String.t()}} | {:error, Exception.t()}
 
-  def parse(string, options \\ []) do
+  def parse(string, options \\ [])
+
+  def parse(_string, options) when not is_list(options) do
+    {:error, invalid_options_error(options)}
+  end
+
+  def parse(string, options) do
     {only_filter, options} =
       Keyword.pop(options, :only, Keyword.get(options, :currency_filter, [:all]))
 
@@ -953,6 +993,10 @@ defmodule Money do
 
   def to_string(money, options \\ [])
 
+  def to_string(%Money{amount: amount}, _options) when not is_struct(amount, Decimal) do
+    {:error, invalid_amount_error(amount)}
+  end
+
   def to_string(%Money{currency: {:token, _token_id}}, options) when is_list(options) do
     {:error, {Money.FormatError, "Formatting of digital tokens is not currently supported"}}
   end
@@ -1000,6 +1044,14 @@ defmodule Money do
     {:error,
      {Money.FormatError,
       "The options struct must be validated with currency: #{inspect(code)} to format this money"}}
+  end
+
+  def to_string(%Money{}, options) do
+    {:error, invalid_options_error(options)}
+  end
+
+  def to_string(money, _options) do
+    {:error, invalid_error(:not_money, "format", money)}
   end
 
   # Custom and private currencies are registered at runtime in
@@ -1121,7 +1173,9 @@ defmodule Money do
 
   ### Returns
 
-  * a `Decimal.t`.
+  * a `Decimal.t`, or
+
+  * `{:error, {Money.Invalid, message}}` if `money` is not a money.
 
   ### Examples
 
@@ -1130,9 +1184,13 @@ defmodule Money do
       Decimal.new(100)
 
   """
-  @spec to_decimal(money :: Money.t()) :: Decimal.t()
+  @spec to_decimal(money :: Money.t()) :: Decimal.t() | {:error, {module(), String.t()}}
   def to_decimal(%Money{amount: amount}) do
     amount
+  end
+
+  def to_decimal(money) do
+    {:error, invalid_error(:not_money, "take the amount of", money)}
   end
 
   @doc """
@@ -1146,7 +1204,9 @@ defmodule Money do
 
   ### Returns
 
-  * the currency code as an `t:atom`.
+  * the currency code as an `t:atom`, or
+
+  * `{:error, {Money.Invalid, message}}` if `money` is not a money.
 
   ### Examples
 
@@ -1156,9 +1216,13 @@ defmodule Money do
 
   """
   @doc since: "5.6.0"
-  @spec to_currency_code(money :: Money.t()) :: atom()
+  @spec to_currency_code(money :: Money.t()) :: atom() | {:error, {module(), String.t()}}
   def to_currency_code(%Money{currency: currency_code}) do
     currency_code
+  end
+
+  def to_currency_code(money) do
+    {:error, invalid_error(:not_money, "take the currency code of", money)}
   end
 
   @doc """
@@ -1191,7 +1255,7 @@ defmodule Money do
   def abs(money) do
     case Money.Arithmetic.abs_money(money) do
       {:ok, absolute} -> absolute
-      {:error, reason} -> {:error, sign_error(reason, "take the absolute value of", money)}
+      {:error, reason} -> {:error, invalid_error(reason, "take the absolute value of", money)}
     end
   end
 
@@ -1963,7 +2027,11 @@ defmodule Money do
 
   ### Returns
 
-  * `true` or `false`.
+  * `true` or `false`, or
+
+  * raises `ArgumentError` if an argument is not a money, the monies
+    have different currencies, an amount cannot be compared or
+    `minimum` is greater than `maximum`.
 
   ### Examples
 
@@ -1995,20 +2063,43 @@ defmodule Money do
         %__MODULE__{currency: same_currency} = minimum,
         %__MODULE__{currency: same_currency} = maximum
       ) do
-    case compare(minimum, maximum) do
-      order when order in [:lt, :eq] -> in_range?(money, minimum, maximum)
-      {:error, {exception, reason}} -> raise exception, reason
-      :gt -> raise ArgumentError, minimum_message(minimum, maximum)
-    end
+    bounds = compare(minimum, maximum)
+    lower = compare(money, minimum)
+    upper = compare(money, maximum)
+    within_bounds(bounds, lower, upper, {minimum, maximum})
   end
 
   def within?(%Money{currency: code_a}, %Money{currency: code_b}, %Money{currency: code_c}) do
-    {exception, reason} = compare_error(code_a, code_b, code_c)
-    raise exception, reason
+    {_exception, reason} = compare_error(code_a, code_b, code_c)
+    raise ArgumentError, reason
   end
 
-  defp in_range?(money, minimum, maximum) do
-    compare!(money, minimum) in [:gt, :eq] and compare!(money, maximum) in [:lt, :eq]
+  def within?(money, minimum, maximum) do
+    raise ArgumentError,
+          "Money.within?/3 expects three monies. Found #{inspect(money)}, " <>
+            "#{inspect(minimum)} and #{inspect(maximum)}"
+  end
+
+  # A comparison that returns an error raises it as an `ArgumentError`,
+  # as a predicate given what it cannot answer for.
+  defp within_bounds({:error, {_exception, reason}}, _lower, _upper, _bounds) do
+    raise ArgumentError, reason
+  end
+
+  defp within_bounds(_order, {:error, {_exception, reason}}, _upper, _bounds) do
+    raise ArgumentError, reason
+  end
+
+  defp within_bounds(_order, _lower, {:error, {_exception, reason}}, _bounds) do
+    raise ArgumentError, reason
+  end
+
+  defp within_bounds(:gt, _lower, _upper, {minimum, maximum}) do
+    raise ArgumentError, minimum_message(minimum, maximum)
+  end
+
+  defp within_bounds(_order, lower, upper, _bounds) do
+    lower in [:gt, :eq] and upper in [:lt, :eq]
   end
 
   @doc """
@@ -2045,15 +2136,15 @@ defmodule Money do
   def negate(money) do
     case Money.Arithmetic.negate_money(money) do
       {:ok, negated} -> {:ok, negated}
-      {:error, reason} -> {:error, sign_error(reason, "negate", money)}
+      {:error, reason} -> {:error, invalid_error(reason, "negate", money)}
     end
   end
 
-  defp sign_error(:invalid_amount, action, %Money{amount: amount}) do
+  defp invalid_error(:invalid_amount, action, %Money{amount: amount}) do
     {Money.InvalidAmountError, "Cannot #{action} amount #{inspect(amount)}"}
   end
 
-  defp sign_error(_reason, action, money) do
+  defp invalid_error(_reason, action, money) do
     {Money.Invalid, "Cannot #{action} #{inspect(money)}"}
   end
 
@@ -2101,7 +2192,11 @@ defmodule Money do
 
   ### Returns
 
-  * `true` or `false`
+  * `true` if both monies have the same currency and equal amounts,
+    otherwise `false`, or
+
+  * raises `ArgumentError` if either is not a money with a
+    `t:Decimal.t/0` amount.
 
   ### Examples
 
@@ -2114,15 +2209,15 @@ defmodule Money do
   """
   @spec equal?(money_1 :: Money.t(), money_2 :: Money.t()) :: boolean
 
-  def equal?(%Money{currency: same_currency, amount: amount_a}, %Money{
-        currency: same_currency,
-        amount: amount_b
-      }) do
-    Decimal.equal?(amount_a, amount_b)
-  end
+  def equal?(money_1, money_2) do
+    amount_1 = predicate_amount(money_1, "equal?/2")
+    amount_2 = predicate_amount(money_2, "equal?/2")
 
-  def equal?(_, _) do
-    false
+    if money_1.currency == money_2.currency do
+      Decimal.equal?(amount_1, amount_2)
+    else
+      false
+    end
   end
 
   @doc """
@@ -2590,12 +2685,16 @@ defmodule Money do
     if Keyword.keyword?(options) do
       split_money(money, parts, options)
     else
-      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
+      {:error, invalid_options_error(options)}
     end
   end
 
   def split(%Money{}, parts, _options) do
     {:error, {ArgumentError, "Cannot split money into #{inspect(parts)} parts"}}
+  end
+
+  def split(money, _parts, _options) do
+    {:error, invalid_error(:not_money, "split", money)}
   end
 
   # `Money.Rounding.split_decimal/4` truncates the exact quotient, so the
@@ -2696,7 +2795,7 @@ defmodule Money do
     if Keyword.keyword?(options) do
       spread_money(amount, portions, options)
     else
-      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
+      {:error, invalid_options_error(options)}
     end
   end
 
@@ -2915,7 +3014,7 @@ defmodule Money do
     if Keyword.keyword?(options) do
       round_money(money, options)
     else
-      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
+      {:error, invalid_options_error(options)}
     end
   end
 
@@ -3127,13 +3226,23 @@ defmodule Money do
 
   @spec localize(t(), Keyword.t()) ::
           {:ok, t()} | {:error, {module(), String.t()}} | {:error, Exception.t()}
-  def localize(%Money{} = money, options \\ []) do
+  def localize(money, options \\ [])
+
+  def localize(%Money{} = money, options) when is_list(options) do
     locale = Keyword.get(options, :locale, Localize.get_locale())
 
     with {:ok, locale} <- Localize.validate_locale(locale),
          {:ok, currency} <- Localize.Currency.currency_from_locale(locale) do
       to_currency(money, currency)
     end
+  end
+
+  def localize(%Money{}, options) do
+    {:error, invalid_options_error(options)}
+  end
+
+  def localize(money, _options) do
+    {:error, invalid_error(:not_money, "localize", money)}
   end
 
   @doc """
@@ -3198,8 +3307,17 @@ defmodule Money do
     {:error, reason}
   end
 
+  def to_currency(%Money{amount: amount}, _to_currency, _rates)
+      when not is_struct(amount, Decimal) do
+    {:error, invalid_amount_error(amount)}
+  end
+
   def to_currency(%Money{currency: currency} = money, currency, _rates) do
     {:ok, money}
+  end
+
+  def to_currency(%Money{}, _to_currency, rates) when not is_map(rates) do
+    {:error, invalid_rates_error(rates)}
   end
 
   def to_currency(%Money{currency: from_currency, amount: amount} = money, to_currency, rates)
@@ -3216,6 +3334,14 @@ defmodule Money do
     with {:ok, currency_code} <- validate_currency(to_currency) do
       to_currency(money, currency_code, rates)
     end
+  end
+
+  def to_currency(%Money{}, to_currency, _rates) do
+    {:error, unknown_currency_error(to_currency)}
+  end
+
+  def to_currency(money, _to_currency, _rates) do
+    {:error, invalid_error(:not_money, "convert", money)}
   end
 
   @doc """
@@ -3322,6 +3448,14 @@ defmodule Money do
     end
   end
 
+  def cross_rate(_from, _to, {:error, reason}) do
+    {:error, reason}
+  end
+
+  def cross_rate(_from, _to, rates) do
+    {:error, invalid_rates_error(rates)}
+  end
+
   defp conversion_rates(from_currency, to_currency, rates) do
     with {:ok, from_code} <- validate_currency(from_currency),
          {:ok, to_code} <- validate_currency(to_currency),
@@ -3408,7 +3542,10 @@ defmodule Money do
 
   ### Returns
 
-  * a `t:Money.t/0` with a normalized amount.
+  * a `t:Money.t/0` with a normalized amount, or
+
+  * `{:error, {exception, message}}` if `money` is not a money or its
+    amount is not a `t:Decimal.t/0`.
 
   ### Examples
 
@@ -3424,15 +3561,19 @@ defmodule Money do
       true
 
   """
-  @spec normalize(Money.t()) :: Money.t()
+  @spec normalize(Money.t()) :: Money.t() | {:error, {module(), String.t()}}
   @doc since: "5.0.0"
 
-  def normalize(%Money{amount: amount} = money) do
+  def normalize(%Money{amount: %Decimal{} = amount} = money) do
     %{money | amount: Money.Arithmetic.normalize(amount)}
   end
 
+  def normalize(money) do
+    {:error, invalid_error(:invalid_amount, "normalize", money)}
+  end
+
   @deprecated "Use Money.normalize/1 instead."
-  @spec reduce(Money.t()) :: Money.t()
+  @spec reduce(Money.t()) :: Money.t() | {:error, {module(), String.t()}}
   def reduce(money) do
     normalize(money)
   end
@@ -3507,7 +3648,7 @@ defmodule Money do
     if Keyword.keyword?(options) do
       :ok
     else
-      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
+      {:error, invalid_options_error(options)}
     end
   end
 
@@ -3592,7 +3733,8 @@ defmodule Money do
           Money.t() | {:error, {module(), String.t()}}
 
   def from_integer(amount, currency, options \\ [])
-      when is_integer(amount) and is_list(options) do
+
+  def from_integer(amount, currency, options) when is_integer(amount) and is_list(options) do
     options = replace_fractional_digits_with_currency_digits(options)
 
     with {:ok, currency} <- validate_currency(currency),
@@ -3604,6 +3746,16 @@ defmodule Money do
       |> Decimal.new(Kernel.abs(amount), -digits)
       |> Money.new(currency, options)
     end
+  end
+
+  def from_integer(_amount, _currency, options) when not is_list(options) do
+    {:error, invalid_options_error(options)}
+  end
+
+  def from_integer(amount, _currency, _options) do
+    {:error,
+     {Money.InvalidAmountError,
+      "Cannot create money from #{inspect(amount)}: an integer amount is expected"}}
   end
 
   defp digits_from_options(currency_data, options) when is_list(options) do
@@ -3686,7 +3838,10 @@ defmodule Money do
 
   ### Returns
 
-  * a `boolean` indicating if the money amount is zero.
+  * a `boolean` indicating if the money amount is zero, or
+
+  * raises `ArgumentError` if `money` is not a money with a
+    `t:Decimal.t/0` amount.
 
   ### Examples
 
@@ -3703,10 +3858,10 @@ defmodule Money do
   @doc since: "5.10.0"
   @spec zero?(Money.t()) :: boolean
 
-  def zero?(%{currency: currency} = value) do
-    case compare(zero(currency), value) do
-      :eq -> true
-      _ -> false
+  def zero?(money) do
+    case predicate_amount(money, "zero?/1") do
+      %Decimal{coef: 0} -> true
+      %Decimal{} -> false
     end
   end
 
@@ -3723,7 +3878,10 @@ defmodule Money do
   ### Returns
 
   * a `boolean` indicating if the money amount is an integer value
-    (has no significant fractional digits).
+    (has no significant fractional digits), or
+
+  * raises `ArgumentError` if `money` is not a money with a
+    `t:Decimal.t/0` amount.
 
   ### Examples
 
@@ -3737,8 +3895,10 @@ defmodule Money do
   @doc since: "5.10.0"
   @spec integer?(Money.t()) :: boolean
 
-  def integer?(%{amount: amount}) do
-    Decimal.integer?(amount)
+  def integer?(money) do
+    money
+    |> predicate_amount("integer?/1")
+    |> Decimal.integer?()
   end
 
   @doc """
@@ -3752,7 +3912,11 @@ defmodule Money do
 
   ### Returns
 
-  * a `boolean` indicating if the money amount is greater than zero.
+  * a `boolean` indicating if the money amount is greater than zero,
+    or
+
+  * raises `ArgumentError` if `money` is not a money with a
+    `t:Decimal.t/0` amount.
 
   ### Examples
 
@@ -3769,10 +3933,10 @@ defmodule Money do
   @doc since: "5.10.0"
   @spec positive?(Money.t()) :: boolean
 
-  def positive?(%{currency: currency} = value) do
-    case compare(zero(currency), value) do
-      :lt -> true
-      _ -> false
+  def positive?(money) do
+    case predicate_amount(money, "positive?/1") do
+      %Decimal{sign: 1, coef: coef} when coef not in [0, :NaN] -> true
+      %Decimal{} -> false
     end
   end
 
@@ -3787,7 +3951,10 @@ defmodule Money do
 
   ### Returns
 
-  * a `boolean` indicating if the money amount is less than zero.
+  * a `boolean` indicating if the money amount is less than zero, or
+
+  * raises `ArgumentError` if `money` is not a money with a
+    `t:Decimal.t/0` amount.
 
   ### Examples
 
@@ -3804,11 +3971,22 @@ defmodule Money do
   @doc since: "5.10.0"
   @spec negative?(Money.t()) :: boolean
 
-  def negative?(%{currency: currency} = value) do
-    case compare(zero(currency), value) do
-      :gt -> true
-      _ -> false
+  def negative?(money) do
+    case predicate_amount(money, "negative?/1") do
+      %Decimal{sign: -1, coef: coef} when coef not in [0, :NaN] -> true
+      %Decimal{} -> false
     end
+  end
+
+  # Predicates answer a question about a money, so, like the standard
+  # library's, they raise `ArgumentError` when given something else.
+  defp predicate_amount(%Money{amount: %Decimal{} = amount}, _function) do
+    amount
+  end
+
+  defp predicate_amount(value, function) do
+    raise ArgumentError,
+          "Money.#{function} expects a money with a Decimal amount. Found #{inspect(value)}"
   end
 
   @doc false
@@ -3896,6 +4074,14 @@ defmodule Money do
   @spec unknown_currency_error(any()) :: {module(), String.t()}
   def unknown_currency_error(currency) do
     {Money.UnknownCurrencyError, "The currency #{inspect(currency)} is unknown or not supported"}
+  end
+
+  defp invalid_options_error(options) do
+    {ArgumentError, "Invalid options. Found #{inspect(options)}"}
+  end
+
+  defp invalid_rates_error(rates) do
+    {ArgumentError, "Invalid exchange rates. Found #{inspect(rates)}"}
   end
 
   @doc false

@@ -15,6 +15,11 @@ defmodule Money.Protocol.Test do
       assert inspect(Money.new(:USD, 100)) == ~s|Money.new(:USD, "100")|
     end
 
+    test "a money whose amount is not a Decimal inspects as its struct" do
+      assert inspect(%Money{currency: :USD, amount: 1}) ==
+               "%Money{currency: :USD, amount: 1, format_options: []}"
+    end
+
     test "a money with format options inspects as a Money.new/3 call including the options" do
       money = Money.new!(:USD, 100, fractional_digits: 4)
       result = inspect(money)
