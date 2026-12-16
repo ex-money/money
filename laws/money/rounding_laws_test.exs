@@ -5,8 +5,10 @@ defmodule Money.RoundingLawsTest do
   # Laws for `Money.Rounding.round_decimal/4`, the integer core of
   # `Money.round/2`: R1 (totality), R2 (the shape of the result), R3 (the
   # chosen neighbour), R4 (idempotence) and R5 (monotonicity) of
-  # plans/formal-verification.md. The lemmas they use are in
-  # `rounding_lemmas/RoundingLemmas.lean`.
+  # plans/formal-verification.md; for `split_decimal/5`, the core of
+  # `Money.split/3`: S1 to S4; and for `spread_decimal/5`, the core of
+  # `Money.spread/3`: S5. The lemmas they use are in `rounding_lemmas/`:
+  # `RoundingLemmas.lean`, `SplittingLemmas.lean` and `SpreadingLemmas.lean`.
 
   alias Money.Rounding
 
@@ -258,6 +260,76 @@ defmodule Money.RoundingLawsTest do
 
   def bounded?(_result, _sign, _parts, _digits, _increment) do
     false
+  end
+
+  # S5: a list of finite decimals whose exponents are -6176 to 6144.
+  def portions?([%Decimal{sign: sign, coef: coef, exp: exp} | rest])
+      when sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+             exp >= -6176 and exp <= 6144 do
+    portions?(rest)
+  end
+
+  def portions?([]) do
+    true
+  end
+
+  def portions?(_portions) do
+    false
+  end
+
+  # The exact sum of the portions in units of `10 ^ -6176`.
+  def portion_sum([%Decimal{sign: sign, coef: coef, exp: exp} | rest]) do
+    value_at(sign, coef, exp, -6176) + portion_sum(rest)
+  end
+
+  def portion_sum(_portions) do
+    0
+  end
+
+  # S5: one share for each portion, each rounded as `shaped?/4` says with
+  # its own sign, adding up exactly to the rounded amount.
+  def spread?({:ok, shares}, {:ok, %Decimal{sign: sign, coef: coef}}, portions, digits, increment)
+      when is_integer(coef) do
+    same_length?(shares, portions) and shares_shaped?(shares, digits, increment) and
+      share_sum(shares) == sign * coef
+  end
+
+  def spread?(_result, _rounded, _portions, _digits, _increment) do
+    false
+  end
+
+  def same_length?([_ | rest], [_ | others]) do
+    same_length?(rest, others)
+  end
+
+  def same_length?([], []) do
+    true
+  end
+
+  def same_length?(_list, _other) do
+    false
+  end
+
+  def shares_shaped?([%Decimal{sign: sign, coef: coef, exp: exp} | rest], digits, increment)
+      when sign in [1, -1] and is_integer(coef) do
+    coef >= 0 and rem(coef, increment) == 0 and exp == -digits and
+      shares_shaped?(rest, digits, increment)
+  end
+
+  def shares_shaped?([], _digits, _increment) do
+    true
+  end
+
+  def shares_shaped?(_shares, _digits, _increment) do
+    false
+  end
+
+  def share_sum([%Decimal{sign: sign, coef: coef} | rest]) do
+    sign * coef + share_sum(rest)
+  end
+
+  def share_sum(_shares) do
+    0
   end
 
   laws "rounding" do
@@ -643,6 +715,55 @@ defmodule Money.RoundingLawsTest do
           Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
           large, other,
           Erlang.erlang.«not/1»]
+      """
+
+    # S5: a finite amount spread across portions that do not sum to zero
+    # gives one share for each portion, each a multiple of the increment at
+    # `digits` fraction digits, adding up exactly to the rounded amount.
+    law spread_decimal_spreads(sign, coef, exp, portions, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp <= 6144 and
+          match?([_ | _], portions) and portions?(portions) and portion_sum(portions) != 0 and
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+          mode?(mode),
+      ensures:
+        spread?(
+          Rounding.spread_decimal(decimal(sign, coef, exp), portions, digits, increment, mode),
+          Rounding.round_decimal(decimal(sign, coef, exp), digits, increment, mode),
+          portions,
+          digits,
+          increment
+        ),
+      proof: ~LEAN"""
+      simp only [«spread_decimal_spreads:requires/7», Lynx.Term.true] at requires
+      rw [Lynx.Except.bind_eq_ok] at requires
+      obtain ⟨first, conditions, rest⟩ := requires
+      simp only [Lynx.Except.andAlso_eq_true] at rest
+      obtain ⟨⟨⟨⟨⟨⟨chosen, summed⟩, di⟩, dn⟩, ii⟩, ip⟩, moded⟩ := rest
+      split at chosen
+      · simp at chosen
+      · simp only [Lynx.Except.andAlso_eq_true] at conditions
+        obtain ⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, eb⟩, consed⟩ := conditions
+        obtain ⟨c, rfl⟩ := integer_of ci
+        obtain ⟨e, rfl⟩ := integer_of ei
+        obtain ⟨d, rfl⟩ := integer_of di
+        obtain ⟨i, rfl⟩ := integer_of ii
+        obtain ⟨m, rfl, named⟩ := mode_of moded
+        obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+          rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+        obtain ⟨qs, rfl, valid⟩ := portions_of _ chosen
+        cases qs with
+        | nil => simp [portionTerms] at consed
+        | cons q qs =>
+          rw [portion_sum_eval _ valid] at summed
+          have total : ((q :: qs).map (scaleOf (-6176))).sum ≠ 0 := by simpa using summed
+          have spread := spread_decimal_eval m named s c e d i sign_one (ge_of cn) (le_of eb)
+            (ge_of dn) (gt_of ip) q qs valid (spread_nonzero q qs valid total)
+          have rounded := round_decimal_eval m named s c e d i sign_one (ge_of cn) (le_of eb)
+            (ge_of dn) (gt_of ip)
+          have holds := spread_holds m s c e d i (gt_of ip) q qs
+          simp [«spread_decimal_spreads:ensures/7», decimal_eval, spread, rounded, holds]
+      · simp at chosen
       """
   end
 end
