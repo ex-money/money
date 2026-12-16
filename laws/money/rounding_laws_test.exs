@@ -12,7 +12,8 @@ defmodule Money.RoundingLawsTest do
   # core of `Money.put_fraction/2`: P1; for `Money.Arithmetic.add/2`,
   # `sub/2` and `mult/2`: A1; for `add_money/2` and `sub_money/2`: A2; for
   # `compare_money/2`: C1 and C2; for `sum_money/1`: M1 and M2; for
-  # `negate_money/1` and `abs_money/1`: N1 to N4; and for
+  # `negate_money/1` and `abs_money/1`: N1 to N4; for `convert/3` and
+  # `cross_rate/2`: X1 and X2; and for
   # `Money.Arithmetic.div/2`: A3. The lemmas they use are in
   # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
   # `SpreadingLemmas.lean`, `IntegerLemmas.lean`, `FractionLemmas.lean`,
@@ -576,6 +577,21 @@ defmodule Money.RoundingLawsTest do
 
   def operand_decimal({sign, coef, exp}) do
     decimal(sign, coef, exp)
+  end
+
+  # X1: the exact product of two operands.
+  def product({left_sign, left_coef, left_exp}, {right_sign, right_coef, right_exp}) do
+    {left_sign * right_sign, left_coef * right_coef, left_exp + right_exp}
+  end
+
+  # X1 and X2: an exchange rate, a positive finite decimal.
+  def positive_rate?(%Decimal{sign: 1, coef: coef, exp: exp})
+      when is_integer(coef) and coef > 0 and is_integer(exp) do
+    true
+  end
+
+  def positive_rate?(_rate) do
+    false
   end
 
   # C2: the order of two operands' exact values, compared as integers at
@@ -1983,6 +1999,146 @@ defmodule Money.RoundingLawsTest do
       · have refused := result_error (sa * sb) q x range
         simp [«arithmetic_div_half_unit:ensures/2», «operand_decimal/1», decimal_eval, division,
           quotient, refused, «divides?/3»]
+      """
+
+    # X1: converting an amount with positive rates is dividing the exact
+    # product of the amount and the target rate by the source rate once,
+    # so it is within half a unit in the 34th digit of the exact
+    # conversion (A3), and the cross rate is the target rate divided by
+    # the source rate, likewise.
+    law arithmetic_convert_divides(amount, from, to),
+      requires:
+        operand?(amount) and operand?(from) and operand?(to) and
+          positive_rate?(operand_decimal(from)) and positive_rate?(operand_decimal(to)) and
+          operand?(product(amount, to)),
+      ensures:
+        divides?(
+          Arithmetic.convert(operand_decimal(amount), operand_decimal(from), operand_decimal(to)),
+          product(amount, to),
+          from
+        ) and
+          divides?(Arithmetic.cross_rate(operand_decimal(from), operand_decimal(to)), to, from),
+      proof: ~LEAN"""
+      have same : ∀ x, Elixir.Money.Arithmetic.«rate?/1» x = «positive_rate?/1» x := by
+        intro x
+        unfold Elixir.Money.Arithmetic.«rate?/1» «positive_rate?/1»
+        rfl
+      have canonical : ∀ s c e : Int,
+          Lynx.Term.Canonical (.tuple ⟨[.integer s, .integer c, .integer e]⟩) := by
+        intro s c e
+        apply Lynx.Term.Canonical.tuple
+        intro x member
+        simp at member
+        rcases member with rfl | rfl | rfl <;> exact .integer _
+      simp only [«arithmetic_convert_divides:requires/3», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨amount_operand, from_operand⟩, to_operand⟩, from_rate⟩, to_rate⟩,
+        product_operand⟩ := requires
+      obtain ⟨sa, ca, ea, rfl, signed_a, nonneg_a, low_a, high_a⟩ := operand_of amount_operand
+      obtain ⟨sf, cf, ef, rfl, signed_f, nonneg_f, low_f, high_f⟩ := operand_of from_operand
+      obtain ⟨st, ct, et, rfl, signed_t, nonneg_t, low_t, high_t⟩ := operand_of to_operand
+      simp [«operand_decimal/1», decimal_eval, «positive_rate?/1», decimalTerm,
+        Lynx.Term.getMapKeys] at from_rate to_rate
+      simp [«product/2»] at product_operand
+      have sf_one : sf = 1 := by
+        rcases signed_f with h | h
+        · exact h
+        · subst h
+          simp at from_rate
+      have st_one : st = 1 := by
+        rcases signed_t with h | h
+        · exact h
+        · subst h
+          simp at to_rate
+      subst sf_one st_one
+      have cf_pos : 0 < cf := by
+        by_cases h : 0 < cf
+        · exact h
+        · simp [h, Lynx.Except.andAlso] at from_rate
+      have ct_pos : 0 < ct := by
+        by_cases h : 0 < ct
+        · exact h
+        · simp [h, Lynx.Except.andAlso] at to_rate
+      obtain ⟨sp, cp, ep, same_product, signed_p, nonneg_p, low_p, high_p⟩ := operand_of product_operand
+      simp at same_product
+      obtain ⟨rfl, rfl, rfl⟩ := same_product
+      simp only [Int.mul_one] at product_operand
+      have rate_from : «positive_rate?/1» (decimalTerm 1 cf ef) = .ok (.atom "true") := by
+        simp [«positive_rate?/1», decimalTerm, Lynx.Term.getMapKeys, cf_pos, Lynx.Except.andAlso]
+      have rate_to : «positive_rate?/1» (decimalTerm 1 ct et) = .ok (.atom "true") := by
+        simp [«positive_rate?/1», decimalTerm, Lynx.Term.getMapKeys, ct_pos, Lynx.Except.andAlso]
+      have product := mult_eval sa ca ea 1 ct et signed_a nonneg_a low_a high_a (by simp) nonneg_t
+        low_t high_t low_p high_p
+      simp only [Int.mul_one] at product
+      have second : ∀ s c e : Int, Erlang.erlang.«element/2» (.integer 2)
+          (.tuple ⟨[.integer s, .integer c, .integer e]⟩) = .ok (.integer c) := fun _ _ _ => rfl
+      have converted := «arithmetic_div_half_unit/2»
+        (.tuple ⟨[.integer sa, .integer (ca * ct), .integer (ea + et)]⟩)
+        (.tuple ⟨[.integer 1, .integer cf, .integer ef]⟩) (canonical _ _ _) (canonical _ _ _)
+        (by simp [«arithmetic_div_half_unit:requires/2», product_operand, from_operand, second,
+              cf_pos, Lynx.Term.true, Lynx.Except.andAlso])
+      have crossed := «arithmetic_div_half_unit/2»
+        (.tuple ⟨[.integer 1, .integer ct, .integer et]⟩)
+        (.tuple ⟨[.integer 1, .integer cf, .integer ef]⟩) (canonical _ _ _) (canonical _ _ _)
+        (by simp [«arithmetic_div_half_unit:requires/2», to_operand, from_operand, second,
+              cf_pos, Lynx.Term.true, Lynx.Except.andAlso])
+      simp only [«arithmetic_div_half_unit:ensures/2», «operand_decimal/1»,
+        decimal_eval] at converted crossed
+      simp [«arithmetic_convert_divides:ensures/3», «operand_decimal/1», decimal_eval, «product/2»,
+        Elixir.Money.Arithmetic.«convert/3», Elixir.Money.Arithmetic.«cross_rate/2»,
+        Elixir.Money.Arithmetic.«check_rate/1», same, rate_from, rate_to, product,
+        Lynx.Except.andAlso]
+      have tuple_eq : ∀ a b c : Lynx.Term, (#[a, b, c] : Array Lynx.Term) = ⟨[a, b, c]⟩ :=
+        fun _ _ _ => rfl
+      simp only [bind, Except.bind, tuple_eq] at converted crossed ⊢
+      generalize Elixir.Money.Arithmetic.«div/2» (decimalTerm sa (ca * ct) (ea + et))
+        (decimalTerm 1 cf ef) = first at converted ⊢
+      generalize Elixir.Money.Arithmetic.«div/2» (decimalTerm 1 ct et) (decimalTerm 1 cf ef) =
+        second_quotient at crossed ⊢
+      cases first with
+      | error e => simp at converted
+      | ok quotient =>
+        cases second_quotient with
+        | error e => simp at crossed
+        | ok rate =>
+          simp only at converted crossed ⊢
+          rw [converted]
+          simp [Lynx.Term.true, crossed]
+      """
+
+    # X2: a rate that is not a positive finite decimal is always refused,
+    # whatever the amount and the other rate.
+    law arithmetic_convert_refuses_rates(amount, from, to),
+      requires: not (positive_rate?(from) and positive_rate?(to)),
+      ensures:
+        Arithmetic.convert(amount, from, to) == {:error, :invalid_rate} and
+          Arithmetic.cross_rate(from, to) == {:error, :invalid_rate},
+      proof: ~LEAN"""
+      have same : ∀ x, Elixir.Money.Arithmetic.«rate?/1» x = «positive_rate?/1» x := by
+        intro x
+        unfold Elixir.Money.Arithmetic.«rate?/1» «positive_rate?/1»
+        rfl
+      simp only [«arithmetic_convert_refuses_rates:requires/3»] at requires
+      simp only [«arithmetic_convert_refuses_rates:ensures/3», Elixir.Money.Arithmetic.«convert/3»,
+        Elixir.Money.Arithmetic.«cross_rate/2», Elixir.Money.Arithmetic.«check_rate/1», same]
+      generalize «positive_rate?/1» «from» = rf at requires ⊢
+      generalize «positive_rate?/1» to = rt at requires ⊢
+      cases rf with
+      | error e => simp at requires
+      | ok tf =>
+        simp only [bind, Except.bind] at requires ⊢
+        split at requires
+        · simp [Lynx.Term.isMember, Lynx.Except.andAlso]
+        · cases rt with
+          | error e => simp at requires
+          | ok tt =>
+            simp only at requires
+            have negated : tt = .atom "false" := by
+              unfold Erlang.erlang.«not/1» at requires
+              split at requires <;> simp_all [Lynx.Term.true]
+            subst negated
+            simp [Lynx.Term.isMember, Lynx.Except.andAlso]
+        · simp at requires
       """
   end
 end

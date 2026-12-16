@@ -34,6 +34,7 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 | `add`, `sub`, `mult`, `div` | Everything | Exact within Decimal's precision | Context dependence found now |
 | `Money.put_fraction/2` | Price endings | Exact since 6.4.1 | Four defects, fixed for 6.4.1 |
 | `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Exact with integers since 6.4.1 | NaN and non-money raised, fixed for 6.4.1 |
+| `to_currency/3` and `cross_rate/3` | Every conversion and cross-currency sum | One rounding since 6.4.1 | Bad rates converted or raised, fixed for 6.4.1 |
 | `sum/2` | Totals | Exact in one currency since 6.4.1 | Raised for an empty list, non-money and an add error part-way, fixed for 6.4.1 |
 | `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
 
@@ -191,6 +192,8 @@ The spike set this up on this branch, following Localize:
 
 
 ### Done
+
+* [x] **Prove X1 and X2 for conversion** — `Money.to_currency/3` and `cross_rate/3` check each rate where they look it up and convert through `Money.Arithmetic.convert/3` and `cross_rate/2`. `arithmetic_convert_divides/3` (X1): with positive finite rates, the conversion is `div/2` of the exact product of the amount and the target rate by the source rate, so A3 bounds it within half a unit in the 34th digit, and the cross rate likewise; `arithmetic_convert_refuses_rates/3` (X2): any rate that is not a positive finite decimal gives `{:error, :invalid_rate}`, whatever the amount. 2026-12-16.
 
 * [x] **Make every public `Money` function total or a strict predicate** — a sweep calling each public function from a valid call with one argument replaced by nine bad values found 23 that raised `FunctionClauseError` or `BadMapError`. Predicates now raise `ArgumentError` naming the value (Kip, 2026-12-16: predicates raise unless they are type predicates); the rest return `{:error, {exception, message}}`. 2026-12-16, branch `formal-verification`.
 

@@ -1078,6 +1078,67 @@ defmodule MoneyTest do
                {:ok, Money.new(:USD, "1")}
     end
 
+    test "returns an error for a rate that is not a positive finite number" do
+      usd = Money.new(:USD, 100)
+
+      for rate <-
+            [nil, 0.9, "x", :bogus, 0, -2, "0", Decimal.new(0), Decimal.new(-2)] ++
+              [Decimal.new("NaN"), Decimal.new("Infinity"), "1.5x"] do
+        message =
+          "The exchange rate for :EUR must be a positive finite number. Found #{inspect(rate)}"
+
+        assert Money.to_currency(usd, :EUR, %{USD: 1, EUR: rate}) ==
+                 {:error, {Money.ExchangeRateError, message}}
+
+        assert Money.cross_rate(:USD, :EUR, %{USD: 1, EUR: rate}) ==
+                 {:error, {Money.ExchangeRateError, message}}
+
+        message =
+          "The exchange rate for :USD must be a positive finite number. Found #{inspect(rate)}"
+
+        assert Money.to_currency(usd, :EUR, %{USD: rate, EUR: 1}) ==
+                 {:error, {Money.ExchangeRateError, message}}
+      end
+    end
+
+    test "reads a rate given as a Decimal, an integer or a numeric string" do
+      usd = Money.new(:USD, 100)
+
+      for rate <- [Decimal.new("0.9"), "0.9", "9E-1"] do
+        assert Money.to_currency(usd, :EUR, %{USD: 1, EUR: rate}) ==
+                 {:ok, Money.new(:EUR, "90.0")}
+      end
+
+      assert Money.to_currency(usd, :EUR, %{USD: "1", EUR: 2}) == {:ok, Money.new(:EUR, "200")}
+    end
+
+    test "converts with one rounding, exactly where the quotient fits, whatever the context" do
+      rates = %{USD: Decimal.new(1), EUR: Decimal.new(2)}
+
+      fits = %Money{
+        currency: :USD,
+        amount: %Decimal{sign: 1, coef: Integer.pow(10, 30) + 1, exp: -2}
+      }
+
+      wide = %Money{
+        currency: :USD,
+        amount: %Decimal{sign: 1, coef: Integer.pow(10, 40) + 1, exp: -2}
+      }
+
+      Decimal.Context.with(%Decimal.Context{precision: 5}, fn ->
+        assert {:ok, %Money{amount: amount}} = Money.to_currency(fits, :EUR, rates)
+        assert amount == %Decimal{sign: 1, coef: 2 * Integer.pow(10, 30) + 2, exp: -2}
+
+        assert {:ok, %Money{amount: amount}} = Money.to_currency(wide, :EUR, rates)
+        assert amount == %Decimal{sign: 1, coef: 2 * Integer.pow(10, 33), exp: 5}
+
+        assert {:ok, %Money{amount: amount}} =
+                 Money.to_currency(Money.new(:USD, 1), :EUR, %{USD: 3, EUR: 1})
+
+        assert amount == %Decimal{sign: 1, coef: div(Integer.pow(10, 34), 3), exp: -34}
+      end)
+    end
+
     test "returns an error for unknown custom currency without rates" do
       assert Money.to_currency(Money.new(:ABCD, 10), :USD) ==
                {:error,

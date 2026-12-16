@@ -1683,6 +1683,10 @@ defmodule Money do
     "an amount is not finite"
   end
 
+  defp arithmetic_reason(:invalid_rate) do
+    "an exchange rate is not a positive finite number"
+  end
+
   # `Decimal.add/2`, `sub/2`, `mult/2` and `div/2` raise for an invalid
   # operation (such as ±Infinity less ±Infinity) and for any signal the
   # caller's `Decimal.Context` traps, and have no form that returns an
@@ -3441,10 +3445,16 @@ defmodule Money do
 
   def cross_rate(from_currency, to_currency, %{} = rates) do
     with {:ok, from_rate, to_rate} <- conversion_rates(from_currency, to_currency, rates) do
-      description =
-        "Cannot compute the cross rate from #{inspect(from_currency)} to #{inspect(to_currency)}"
+      case Money.Arithmetic.cross_rate(from_rate, to_rate) do
+        {:ok, rate} ->
+          {:ok, rate}
 
-      calculate(&Money.Arithmetic.div/2, &Decimal.div/2, to_rate, from_rate, description)
+        {:error, reason} ->
+          {:error,
+           {ArgumentError,
+            "Cannot compute the cross rate from #{inspect(from_currency)} " <>
+              "to #{inspect(to_currency)}: #{arithmetic_reason(reason)}"}}
+      end
     end
   end
 
@@ -3469,12 +3479,21 @@ defmodule Money do
   # the rate of the currency converted from: the product is exact, so the
   # division is the only rounding. Multiplying by the cross rate instead
   # would carry that rate's own rounding into the amount.
+  # The rates are positive finite decimals by now (`get_rate/2`), so
+  # `:not_finite` comes from a NaN or infinite amount, which converts
+  # with Decimal as before.
   defp convert_amount(amount, from_rate, to_rate) do
     description = "Cannot convert money"
 
-    with {:ok, scaled} <-
-           calculate(&Money.Arithmetic.mult/2, &Decimal.mult/2, amount, to_rate, description) do
-      calculate(&Money.Arithmetic.div/2, &Decimal.div/2, scaled, from_rate, description)
+    case Money.Arithmetic.convert(amount, from_rate, to_rate) do
+      {:ok, converted} ->
+        {:ok, converted}
+
+      {:error, :not_finite} ->
+        decimal_result(fn -> Decimal.div(Decimal.mult(amount, to_rate), from_rate) end, description)
+
+      {:error, reason} ->
+        {:error, {ArgumentError, "#{description}: #{arithmetic_reason(reason)}"}}
     end
   end
 
@@ -4165,18 +4184,63 @@ defmodule Money do
   defp get_rate(currency, rates) do
     keys = (is_atom(currency) && [currency, Atom.to_string(currency)]) || [currency]
 
-    rates
-    |> Map.take(keys)
-    |> Map.values()
-    |> case do
+    found =
+      rates
+      |> Map.take(keys)
+      |> Map.values()
+
+    case found do
       [rate] ->
-        {:ok, rate}
+        checked_rate(currency, rate)
 
       _ ->
         {:error,
          {Money.ExchangeRateError,
           "No exchange rate is available for currency #{inspect(currency)}"}}
     end
+  end
+
+  # A rate may be a `Decimal`, an integer or a numeric string, and must be
+  # positive and finite: a zero, negative or NaN rate would convert every
+  # amount to zero, to the other sign or to NaN.
+  defp checked_rate(currency, rate) do
+    case rate_decimal(rate) do
+      {:ok, decimal} -> positive_rate(currency, rate, decimal)
+      :error -> {:error, invalid_rate_error(currency, rate)}
+    end
+  end
+
+  defp positive_rate(currency, rate, decimal) do
+    if Money.Arithmetic.rate?(decimal) do
+      {:ok, decimal}
+    else
+      {:error, invalid_rate_error(currency, rate)}
+    end
+  end
+
+  defp rate_decimal(%Decimal{} = rate) do
+    {:ok, rate}
+  end
+
+  defp rate_decimal(rate) when is_integer(rate) do
+    {:ok, Decimal.new(rate)}
+  end
+
+  defp rate_decimal(rate) when is_binary(rate) do
+    case Decimal.parse(rate) do
+      {decimal, ""} -> {:ok, decimal}
+      _other -> :error
+    end
+  end
+
+  defp rate_decimal(_rate) do
+    :error
+  end
+
+  defp invalid_rate_error(currency, rate) do
+    {Money.ExchangeRateError,
+     "The exchange rate for #{inspect(currency)} must be a positive finite number. " <>
+       "Found #{inspect(rate)}"}
   end
 
   # A string amount is read by Localize as `Money.parse/2` reads one, so the

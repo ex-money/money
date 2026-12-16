@@ -23,6 +23,9 @@ defmodule Money.Arithmetic do
 
   """
 
+  # `convert/3` and `cross_rate/2` call this module's `div/2`.
+  import Kernel, except: [div: 2]
+
   # Decimal's default context: 34 digits, exponents from etiny (-6176)
   # to emax (6144). A quotient is rounded with banker's rounding, Money's
   # default, not Decimal's `:half_up`.
@@ -32,6 +35,9 @@ defmodule Money.Arithmetic do
 
   @typedoc "The reason an operation returns an error."
   @type reason :: :not_finite | :exponent_out_of_range | :division_by_zero
+
+  @typedoc "The reason `convert/3` or `cross_rate/2` returns an error."
+  @type conversion_reason :: reason() | :invalid_rate
 
   @typedoc """
   The reason `add_money/2`, `sub_money/2`, `compare_money/2` or
@@ -297,6 +303,94 @@ defmodule Money.Arithmetic do
   end
 
   @doc """
+  Converts an amount from one currency to another with their exchange
+  rates against a common base currency.
+
+  The amount is multiplied by the target rate exactly and the product
+  divided by the source rate with `div/2`, so the result is rounded once,
+  to 34 significant digits with banker's rounding.
+
+  ### Arguments
+
+  * `amount` is a finite `t:Decimal.t/0`.
+
+  * `from_rate` and `to_rate` are the exchange rates of the source and
+    target currencies, positive finite `t:Decimal.t/0` values.
+
+  ### Returns
+
+  * `{:ok, converted}`, or
+
+  * `{:error, :invalid_rate}` if a rate is not a positive finite
+    decimal, or
+
+  * `{:error, reason}` if the amount is not finite or an exponent is out
+    of range.
+
+  ### Example
+
+      iex> Money.Arithmetic.convert(Decimal.new("100"), Decimal.new("1"), Decimal.new("0.9"))
+      {:ok, Decimal.new("90.0")}
+
+  """
+  @spec convert(Decimal.t(), Decimal.t(), Decimal.t()) ::
+          {:ok, Decimal.t()} | {:error, conversion_reason()}
+  def convert(amount, from_rate, to_rate) do
+    with :ok <- check_rate(from_rate),
+         :ok <- check_rate(to_rate),
+         {:ok, product} <- mult(amount, to_rate) do
+      div(product, from_rate)
+    end
+  end
+
+  @doc """
+  Returns the rate that converts an amount from one currency to another:
+  the target rate divided by the source rate, with `div/2`.
+
+  ### Arguments
+
+  * `from_rate` and `to_rate` are the exchange rates of the source and
+    target currencies, positive finite `t:Decimal.t/0` values.
+
+  ### Returns
+
+  * `{:ok, rate}`, or
+
+  * `{:error, :invalid_rate}` if a rate is not a positive finite
+    decimal, or
+
+  * `{:error, reason}` if an exponent is out of range.
+
+  ### Example
+
+      iex> Money.Arithmetic.cross_rate(Decimal.new("2"), Decimal.new("3"))
+      {:ok, Decimal.new("1.5")}
+
+  """
+  @spec cross_rate(Decimal.t(), Decimal.t()) ::
+          {:ok, Decimal.t()} | {:error, conversion_reason()}
+  def cross_rate(from_rate, to_rate) do
+    with :ok <- check_rate(from_rate),
+         :ok <- check_rate(to_rate) do
+      div(to_rate, from_rate)
+    end
+  end
+
+  @doc false
+  # An exchange rate is a positive finite decimal. A zero, negative, NaN
+  # or infinite rate would convert every amount to zero, to the other
+  # sign or to NaN.
+  @spec rate?(term()) :: boolean()
+  def rate?(%Decimal{sign: 1, coef: coef, exp: exp})
+      when is_integer(coef) and coef > 0 and is_integer(exp) do
+    true
+  end
+
+  def rate?(_rate) do
+    false
+  end
+
+  @doc """
   Removes the trailing zeros of a decimal's coefficient exactly.
 
   Unlike `Decimal.normalize/1` it never rounds the coefficient to the
@@ -523,6 +617,14 @@ defmodule Money.Arithmetic do
 
   defp absolute(_amount) do
     {:error, :invalid_amount}
+  end
+
+  defp check_rate(rate) do
+    if rate?(rate) do
+      :ok
+    else
+      {:error, :invalid_rate}
+    end
   end
 
   defp check_operand(%Decimal{sign: sign, coef: coef, exp: exp})

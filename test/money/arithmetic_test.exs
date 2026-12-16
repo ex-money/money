@@ -226,4 +226,31 @@ defmodule Money.ArithmeticTest do
     assert Money.Arithmetic.sum_money([first, first, Money.new(:CAD, 1), first]) ==
              {:error, {:different_currencies, :USD, :CAD}}
   end
+
+  test "convert/3 and cross_rate/2 refuse rates that are not positive finite decimals" do
+    one = Decimal.new(1)
+
+    for rate <- [
+          Decimal.new(0),
+          Decimal.new(-1),
+          Decimal.new("NaN"),
+          Decimal.new("Infinity"),
+          1,
+          nil
+        ] do
+      assert Money.Arithmetic.convert(one, rate, one) == {:error, :invalid_rate}
+      assert Money.Arithmetic.convert(one, one, rate) == {:error, :invalid_rate}
+      assert Money.Arithmetic.cross_rate(rate, one) == {:error, :invalid_rate}
+      assert Money.Arithmetic.cross_rate(one, rate) == {:error, :invalid_rate}
+      refute Money.Arithmetic.rate?(rate)
+    end
+
+    assert Money.Arithmetic.convert(Decimal.new("NaN"), one, one) == {:error, :not_finite}
+
+    assert Money.Arithmetic.convert(one, one, Decimal.new(1, 1, 6144)) ==
+             {:ok, Decimal.new(1, 1, 6144)}
+
+    assert Money.Arithmetic.convert(Decimal.new(1, 1, 1), one, Decimal.new(1, 1, 6144)) ==
+             {:error, :exponent_out_of_range}
+  end
 end
