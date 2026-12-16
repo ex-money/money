@@ -576,6 +576,67 @@ defmodule Money.RoundingLawsTest do
       done
       """
 
+    # R1, for invalid arguments: a finite amount in range with digits, an
+    # increment or a mode outside their ranges, whatever terms they are,
+    # returns `{:error, :invalid_arguments}` rather than raising.
+    law round_decimal_refuses_invalid_arguments(sign, coef, exp, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp <= 6144 and
+          not (is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+                 mode?(mode)),
+      ensures:
+        invalid_error?(Rounding.round_decimal(decimal(sign, coef, exp), digits, increment, mode)),
+      proof: ~LEAN"""
+      simp only [«round_decimal_refuses_invalid_arguments:requires/6», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, eb⟩, invalid⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      have nonneg := ge_of cn
+      have bounded := le_of eb
+      have inside : compare e 6144 ≠ .gt := by
+        rw [ne_eq, Int.compare_eq_gt]
+        omega
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have keys_coef := decimal_keys_coef s c e
+      have keys_exp := decimal_keys_exp s c e
+      have keys := decimal_keys_all s c e
+      simp only [decimalTerm] at keys_coef keys_exp keys
+      have strict : Erlang.erlang.«=:=/2» (.atom "false") (.atom "true") = .ok (.atom "false") :=
+        by rfl
+      rcases sign_one with rfl | rfl <;>
+        simp [«round_decimal_refuses_invalid_arguments:ensures/6», «decimal/3», «invalid_error?/1»,
+          Rounding.«round_decimal/4», keys_coef, keys_exp, keys, Erlang.erlang.«>/2», inside,
+          nonneg] <;>
+        (by_cases hd : ∃ d : Int, digits = .integer d ∧ 0 ≤ d
+         · obtain ⟨d, rfl, dn⟩ := hd
+           by_cases hi : ∃ i : Int, increment = .integer i ∧ 0 < i
+           · obtain ⟨i, rfl, ip⟩ := hi
+             have mode_invalid := invalid
+             simp [dn, ip] at mode_invalid
+             have above : compare i 0 = .gt := Int.compare_eq_gt.mpr ip
+             cases mode <;> simp [«mode?/1», strict, dn, above] at mode_invalid ⊢
+             rename_i m
+             by_cases known : m = "down" ∨ m = "half_up" ∨ m = "half_even" ∨ m = "ceiling" ∨
+                 m = "floor" ∨ m = "half_down" ∨ m = "up"
+             · rcases known with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+                 simp [Erlang.erlang.«not/1»] at mode_invalid
+             · simp only [not_or] at known
+               obtain ⟨k1, k2, k3, k4, k5, k6, k7⟩ := known
+               simp [k1, k2, k3, k4, k5, k6, k7, strict]
+           · cases increment <;> simp [strict, dn] at hi ⊢
+             rename_i i
+             have negative : compare i 0 ≠ .gt := by
+               rw [ne_eq, Int.compare_eq_gt]
+               omega
+             simp [negative, strict]
+         · cases digits <;> simp [strict] at hd ⊢
+           rename_i d
+           have negative : ¬ 0 ≤ d := by omega
+           simp [negative, strict])
+      """
+
     law round_decimal_chooses_neighbour(sign, coef, exp, digits, increment, mode),
       requires:
         sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp <= 6144 and

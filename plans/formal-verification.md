@@ -193,13 +193,13 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Resolve options in the core** — move the choice of digits, increment and mode from a `%Localize.Currency{}` struct and the options into `Money.Rounding`, errors as data, with the invariant predicate and its data test over all CLDR currencies, so R1 covers the options too.
 
-* [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
-
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
 * [ ] **Prove A2 for `Money.Arithmetic`** — two currencies always give `{:error, …}`. Blocked on Lynx: `Money.add/2` builds its different-currency message with `inspect/1`, and Lynx does not support cycles between modules, while `Kernel.inspect/1` reaches `Inspect`, `Macro`, `Access` and `IO.ANSI`, which all call back into `Kernel`.
 
 ### Done
+
+* [x] **Prove R1 for invalid arguments** — `round_decimal_refuses_invalid_arguments/6`: a finite amount with exponent at most 6144 and digits, an increment or a mode outside their ranges, whatever terms they are, gives `{:error, :invalid_arguments}`. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove A3 for `Money.Arithmetic`** — `arithmetic_div_half_unit/2`: for finite operands with exponents from -6176 to 6144 and a non-zero divisor, `div/2` returns a quotient of at most 34 digits with the product of the signs, whose distance from the exact quotient times the divisor is at most half a unit in its last digit, or `{:error, :exponent_out_of_range}`. `digit_count/1` now counts with `Integer.digits/1`. 2026-12-16, branch `formal-verification`.
 
