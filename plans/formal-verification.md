@@ -197,7 +197,7 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
-* [ ] **Prove S5 over `spread_decimal/5`** — one share per portion, each a multiple of the unit with exponent `-digits`, adding up exactly to the rounded amount; errors for zero-sum and out-of-range portions.
+* [ ] **Prove S5 over `spread_decimal/5`** — one share per portion, each a multiple of the unit with exponent `-digits`, adding up exactly to the rounded amount; errors for zero-sum and out-of-range portions. The first portion now takes what is left directly and `round_ratio/3` is not recursive, so the sum is a telescoping induction over `spread_units/6` (2026-12-16).
 
 * [ ] **Fix `to_integer_exp/2` beyond 34 digits** — it scales the amount through the Decimal context; see "Defects found while surveying".
 

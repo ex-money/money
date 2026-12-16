@@ -304,7 +304,7 @@ defmodule Money.Rounding do
   def spread_decimal(amount, [_ | _] = portions, digits, increment, rounding_mode) do
     with {:ok, rounded} <- round_decimal(amount, digits, increment, rounding_mode),
          {:ok, lowest} <- lowest_exponent(portions, @maximum_exponent) do
-      {total, priors} = prior_sums(scale_portions(portions, lowest), 0, [])
+      {total, priors} = prior_sums(scale_portions(portions, lowest))
       spread_total(rounded, total, priors, digits, increment, rounding_mode)
     end
   end
@@ -317,8 +317,15 @@ defmodule Money.Rounding do
     {:error, :zero_portions}
   end
 
-  defp spread_total(rounded, total, priors, digits, increment, rounding_mode) do
-    units = rounded.sign * Kernel.div(rounded.coef, increment)
+  defp spread_total(
+         %Decimal{sign: sign, coef: coef},
+         total,
+         priors,
+         digits,
+         increment,
+         rounding_mode
+       ) do
+    units = sign * Kernel.div(coef, increment)
     shares = spread_units(priors, units, total, units, rounding_mode, [])
     {:ok, unit_decimals(shares, digits, increment)}
   end
@@ -359,8 +366,18 @@ defmodule Money.Rounding do
   end
 
   @doc false
-  # The sum of the portions, and the sum of the portions before each
-  # one, last portion first.
+  # The sum of the portions, and the sum of the portions before each one
+  # but the first, last portion first.
+  @spec prior_sums([integer()]) :: {integer(), [integer()]}
+  def prior_sums([first | rest]) do
+    prior_sums(rest, first, [])
+  end
+
+  def prior_sums([]) do
+    {0, []}
+  end
+
+  @doc false
   @spec prior_sums([integer()], integer(), [integer()]) :: {integer(), [integer()]}
   def prior_sums([], sum, priors) do
     {sum, priors}
@@ -372,12 +389,13 @@ defmodule Money.Rounding do
 
   @doc false
   # The shares in units, first portion first, given the sums before
-  # each portion, last portion first. Each share is what remains less
-  # the units the portions before it should receive, rounded.
+  # each portion but the first, last portion first. Each share is what
+  # remains less the units the portions before it should receive,
+  # rounded, and the first portion's share is what remains.
   @spec spread_units([integer()], integer(), integer(), integer(), rounding_mode(), [integer()]) ::
           [integer()]
-  def spread_units([], _units, _total, _remaining, _rounding_mode, shares) do
-    shares
+  def spread_units([], _units, _total, remaining, _rounding_mode, shares) do
+    [remaining | shares]
   end
 
   def spread_units([prior | priors], units, total, remaining, rounding_mode, shares) do
@@ -389,22 +407,19 @@ defmodule Money.Rounding do
   # `numerator / denominator` rounded to an integer with the mode. The
   # denominator is not zero.
   @spec round_ratio(integer(), integer(), rounding_mode()) :: integer()
-  def round_ratio(numerator, denominator, rounding_mode) when denominator < 0 do
-    round_ratio(-numerator, -denominator, rounding_mode)
-  end
-
   def round_ratio(numerator, denominator, rounding_mode) do
     sign =
-      if numerator < 0 do
+      if numerator * denominator < 0 do
         -1
       else
         1
       end
 
-    magnitude = sign * numerator
-    quotient = Kernel.div(magnitude, denominator)
-    twice = 2 * Kernel.rem(magnitude, denominator)
-    sign * (quotient + increments_away(rounding_mode, sign, quotient, twice, denominator))
+    magnitude = Kernel.abs(numerator)
+    divisor = Kernel.abs(denominator)
+    quotient = Kernel.div(magnitude, divisor)
+    twice = 2 * Kernel.rem(magnitude, divisor)
+    sign * (quotient + increments_away(rounding_mode, sign, quotient, twice, divisor))
   end
 
   @doc false

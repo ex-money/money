@@ -2648,7 +2648,7 @@ defmodule Money do
   defp token_spread(amount, decimals) do
     with {:ok, lowest} <- Money.Rounding.lowest_exponent(decimals, @maximum_exponent) do
       scaled = Money.Rounding.scale_portions(decimals, lowest)
-      {total, priors} = Money.Rounding.prior_sums(scaled, 0, [])
+      {total, priors} = Money.Rounding.prior_sums(scaled)
       token_shares(priors, amount, total, amount, [])
     end
   end
@@ -2657,8 +2657,8 @@ defmodule Money do
     {:error, :zero_portions}
   end
 
-  defp token_shares([], _amount, _total, _remaining, shares) do
-    {:ok, shares}
+  defp token_shares([], _amount, _total, remaining, shares) do
+    {:ok, [remaining | shares]}
   end
 
   defp token_shares([prior | priors], amount, total, remaining, shares) do
