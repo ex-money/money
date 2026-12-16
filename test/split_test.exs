@@ -71,6 +71,75 @@ defmodule Money.SplitTest do
              Money.split(Money.new(:USD, 200), 3, currency_digits: :bogus)
   end
 
+  # Amounts one last digit below `k * parts` cents, with coefficients of
+  # 30 to 42 digits: the quotient is just below a cent boundary, which a
+  # quotient rounded to 34 digits crossed, leaving a remainder of the
+  # other sign. Checked with integers, since Decimal's default context
+  # would round the sums.
+  test "Money.split/3 conserves and bounds the remainder for amounts of any width" do
+    failures =
+      for digits <- 30..42,
+          parts <- [3, 7, 9, 30, 97, 300, 999, 7001],
+          k <- [1, 2, 7],
+          sign <- [1, -1],
+          mode <- Money.RoundingOracle.modes(),
+          exp = -(digits - 1),
+          coef = k * parts * Integer.pow(10, -2 - exp) - 1,
+          money = %Money{currency: :USD, amount: Decimal.new(sign, coef, exp)},
+          {share, remainder} = Money.split(money, parts, rounding_mode: mode),
+          not exact_split?(money.amount, parts, share.amount, remainder.amount) do
+        {Decimal.to_string(money.amount), parts, mode, Decimal.to_string(share.amount),
+         Decimal.to_string(remainder.amount)}
+      end
+
+    assert failures == []
+  end
+
+  test "Money.split/3 rounds the exact quotient of a long amount" do
+    money = %Money{
+      currency: :USD,
+      amount: Decimal.new(1, 14_001_999_999_999_999_999_999_999_999_999_999, -32)
+    }
+
+    assert {%Money{amount: share}, %Money{amount: remainder}} = Money.split(money, 7001)
+    assert share == Decimal.new("0.01")
+    assert remainder == Decimal.new(1, 7_000_999_999_999_999_999_999_999_999_999_999, -32)
+  end
+
+  test "Money.split/3 returns an error for an exponent outside Decimal's range" do
+    assert {:error, {Money.InvalidAmountError, "Cannot round an amount with exponent 7000." <> _}} =
+             Money.split(%Money{currency: :USD, amount: Decimal.new(1, 5, 7000)}, 3)
+
+    assert {:error,
+            {Money.InvalidAmountError,
+             "Cannot round an amount with exponent -7000. The smallest exponent is -6176"}} =
+             Money.split(%Money{currency: :USD, amount: Decimal.new(1, 5, -7000)}, 3)
+  end
+
+  test "Money.split/3 returns a NaN money as both share and remainder" do
+    nan = %Money{currency: :USD, amount: Decimal.new("NaN")}
+    assert {%Money{amount: share}, %Money{amount: remainder}} = Money.split(nan, 3)
+    assert Decimal.nan?(share) and Decimal.nan?(remainder)
+  end
+
+  # `parts` shares and the remainder add up to the amount, the share is a
+  # whole number of cents, and the remainder has the amount's sign and is
+  # less than one cent for each part, all compared as integers at the
+  # lowest exponent.
+  defp exact_split?(amount, parts, share, remainder) do
+    lowest = Enum.min([amount.exp, share.exp, remainder.exp])
+    total = parts * signed(share, lowest) + signed(remainder, lowest)
+    left = signed(remainder, lowest) * amount.sign
+    bound = parts * Integer.pow(10, -2 - lowest)
+
+    total == signed(amount, lowest) and share.exp == -2 and share.sign == amount.sign and
+      left >= 0 and left < bound
+  end
+
+  defp signed(%Decimal{sign: sign, coef: coef, exp: exp}, lowest) do
+    sign * coef * Integer.pow(10, exp - lowest)
+  end
+
   defp split_holds?(money, parts, share, remainder, unit, options) do
     total = Decimal.add(Decimal.mult(share.amount, parts), remainder.amount)
     bound = Decimal.mult(unit, parts)

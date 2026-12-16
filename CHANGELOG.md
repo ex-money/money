@@ -24,6 +24,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.add/2`, `Money.sub/2` and `Money.mult/2` are exact and `Money.div/2` rounds to 34 digits with banker's rounding, whatever the caller's `Decimal.Context`, through the new `Money.Arithmetic`. `Money.to_currency/3` rounds a conversion once, so `:ABCD` 10 at 10 to the dollar is USD 1 (was 1.0).
 
+* `Money.split/3` rounds the exact quotient through the new `Money.Rounding.split_decimal/5`, so an amount of 33 or more digits no longer leaves a remainder of the other sign (USD 140.01999999999999999999999999999999 in 7001 parts left -1E-32). An exponent above 6144 or below -6176 returns an error where it raised.
+
 * `Money.spread/3` returns `{:error, {exception, message}}` where it raised: for a count of portions below one, an empty list, portions that sum to zero, a mix of numbers and monies or monies in more than one currency, and an amount that is not a money.
 
 ## Money v6.4.0

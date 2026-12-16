@@ -59,6 +59,8 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 * **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`. Fixed for 6.4.1: the error from `round/2` is returned, and the `@spec` names it.
 
+* **A long amount's remainder takes the other sign** — `split_with_rounding/3` rounded the quotient `Money.Arithmetic.div/2` had already rounded to 34 digits, so for an amount of 33 or more digits just below a multiple of the parts the share crossed the unit boundary and the `:down` retry, rounding the same quotient, could not recover: USD 140.01999999999999999999999999999999 in 7001 parts left -1E-32, and 268 of 336 constructed amounts of 34 to 42 digits failed S3. An exponent above 6144 or below -6176 raised from `div!/2`. Found while stating S3 (2026-12-15) and fixed for 6.4.1: `Money.Rounding.split_decimal/5` rounds the exact quotient with `round_quotient/5` and computes the remainder with integers; the share is unchanged on 1,910,160 ordinary cases.
+
 ### `Money.spread/3`
 
 * **A share's rounding error raises** — `spread/3` piped `round/2` for each share into `sub!/2`, so an invalid `:rounding_mode`, `:currency_digits` or options list raised `Money.Invalid`, and a trap in the caller's context raised from `mult!/2`, `add!/2` or `Decimal.div/2`. Fixed for 6.4.1: every share's rounding and arithmetic error is returned as `{:error, …}`.
@@ -187,7 +189,7 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
 
-* [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality of `split/3` over the same core, then S5 for `spread/3` if it is cheap.
+* [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality over `Money.Rounding.split_decimal/5`, the core of `split/3` since the long-amount fix; `round_quotient/5` is `round_decimal/4` with the denominator times the parts, so its lemmas follow R2 and R3's. Then S5 for `spread/3` if it is cheap, after checking `spread/3` for the same 34-digit quotient defect.
 
 * [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
 
@@ -218,6 +220,8 @@ The spike set this up on this branch, following Localize:
 * [x] **Fix the `div/2` totality defect** — a zero divisor, a value that is not a money, a non-`Decimal` amount and a division Decimal refuses or traps return `{:error, …}`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the `round/2` totality defects** — invalid options, out-of-range digits and exponents, infinite amounts and values that are not a money return `{:error, …}`; rounding uses integers alone. 2026-12-15, branch `formal-verification`, for 6.4.1.
+
+* [x] **Fix the `split/3` long-amount defect** — `split/3` rounds the exact quotient through `Money.Rounding.split_decimal/5`, so an amount of 33 or more digits keeps a remainder of its sign, and an exponent outside -6176 to 6144 returns an error where it raised. 2026-12-15, branch `formal-verification`, for 6.4.1.
 
 * [x] **Fix the `split/3` defects** — the remainder takes the money's sign, and parts that are not a positive integer, an unknown currency or an invalid option return `{:error, …}`; checked exhaustively in `test/split_test.exs`. 2026-12-15, branch `formal-verification`, for 6.4.1.
 

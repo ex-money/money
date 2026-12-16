@@ -94,6 +94,7 @@ defmodule Money do
   # stay small.
   @maximum_digits 6143
   @maximum_exponent 6144
+  @minimum_exponent -6176
 
   alias Money.ExchangeRates
 
@@ -2442,15 +2443,16 @@ defmodule Money do
   Returns a tuple `{dividend, remainder}` as the function result
   derived as follows:
 
-  1. Divide the money by the integer divisor.
+  1. Round the exact quotient of the money and `parts` to the
+    precision of the currency, as `Money.round/2` would, without
+    forming the quotient, so an amount of any width is rounded once.
+    If the rounding mode results in a remainder whose sign is the
+    opposite of the money's, the rounding is done again using rounding
+    mode `:down`. A digital token is not rounded: its share is the
+    quotient.
 
-  2. Round the result of the division to the precision of the currency
-    using `Money.round/2`. If the rounding mode results in a
-    remainder whose sign is the opposite of the money's, the rounding
-    is done again using rounding mode `:down`.
-
-  3. Return two numbers: the result of the division and any remainder
-    that could not be applied given the precision of the currency.
+  2. Return two numbers: the share and any remainder that could not be
+    applied given the precision of the currency.
 
   So `split_amount` multiplied by `parts`, plus `remainder`, is exactly
   `money`, and the remainder has the money's sign and is less than one
@@ -2479,10 +2481,21 @@ defmodule Money do
 
   def split(money, parts, options \\ [])
 
+  # Digital tokens are not rounded: the share is the quotient.
+  def split(%Money{currency: token_id} = money, parts, _options)
+      when is_digital_token(token_id) and is_integer(parts) and parts > 0 do
+    with {:ok, share} <- Money.div(money, parts),
+         {:ok, shares} <- mult(share, parts),
+         {:ok, remainder} <- sub(money, shares) do
+      {share, remainder}
+    end
+  end
+
   def split(%Money{} = money, parts, options) when is_integer(parts) and parts > 0 do
-    case split_with_rounding(money, parts, options) do
-      {:error, _reason} = error -> error
-      {split, remainder} -> keep_remainder_sign(money, parts, options, split, remainder)
+    if Keyword.keyword?(options) do
+      split_money(money, parts, options)
+    else
+      {:error, {ArgumentError, "Invalid options. Found #{inspect(options)}"}}
     end
   end
 
@@ -2490,32 +2503,18 @@ defmodule Money do
     {:error, {ArgumentError, "Cannot split money into #{inspect(parts)} parts"}}
   end
 
-  # The remainder takes the money's sign. When the rounding mode chose a
-  # share that leaves a remainder of the other sign, the share is rounded
-  # towards zero instead, which always leaves one of the money's sign.
-  defp keep_remainder_sign(money, parts, options, split, remainder) do
-    if opposite_signs?(remainder.amount, money.amount) do
-      split_with_rounding(money, parts, Keyword.put(options, :rounding_mode, :down))
-    else
-      {split, remainder}
-    end
-  end
+  # `Money.Rounding.split_decimal/5` rounds the exact quotient, so the
+  # share is never rounded twice, and gives the remainder the money's
+  # sign. Its errors are turned into messages as `round/2`'s are.
+  defp split_money(%Money{currency: code, amount: amount}, parts, options) do
+    with {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options) do
+      case Money.Rounding.split_decimal(amount, parts, digits, increment, rounding_mode) do
+        {:ok, {share, remainder}} ->
+          {%Money{currency: code, amount: share}, %Money{currency: code, amount: remainder}}
 
-  defp opposite_signs?(remainder, amount) do
-    (Decimal.negative?(remainder) and not Decimal.negative?(amount)) or
-      (Decimal.positive?(remainder) and not Decimal.positive?(amount))
-  end
-
-  # `round/2` returns an error when the money's currency cannot be
-  # resolved or an option is invalid, and the error is returned as it is.
-  defp split_with_rounding(money, parts, options) do
-    rounded =
-      money
-      |> Money.div!(parts)
-      |> round(options)
-
-    with %Money{} = div <- rounded do
-      {div, sub!(money, mult!(div, parts))}
+        {:error, reason} ->
+          {:error, rounding_error(reason, amount)}
+      end
     end
   end
 
@@ -2767,12 +2766,20 @@ defmodule Money do
   end
 
   defp round_money(%Money{currency: code, amount: amount}, options) do
+    with {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options),
+         {:ok, rounded} <- round_amount(amount, digits, increment, rounding_mode) do
+      %Money{currency: code, amount: rounded}
+    end
+  end
+
+  # The digits, the increment and the rounding mode `round/2` and
+  # `split/3` round with, from the currency and the options.
+  defp rounding_terms(code, options) do
     with {:ok, currency} <- Money.Currency.currency_for_code(code),
          {:ok, digits, _options} <- digits_from_options(currency, options),
          {:ok, increment} <- increment_from_options(currency, options),
-         {:ok, rounding_mode} <- rounding_mode_from_options(options),
-         {:ok, rounded} <- round_amount(amount, digits, increment, rounding_mode) do
-      %Money{currency: code, amount: rounded}
+         {:ok, rounding_mode} <- rounding_mode_from_options(options) do
+      {:ok, {digits, increment, rounding_mode}}
     end
   end
 
@@ -2789,6 +2796,11 @@ defmodule Money do
 
   defp rounding_error(:infinite_amount, _amount) do
     {Money.InvalidAmountError, "Cannot round an infinite amount"}
+  end
+
+  defp rounding_error(:exponent_out_of_range, %Decimal{exp: exp}) when exp < 0 do
+    {Money.InvalidAmountError,
+     "Cannot round an amount with exponent #{exp}. The smallest exponent is #{@minimum_exponent}"}
   end
 
   defp rounding_error(:exponent_out_of_range, %Decimal{exp: exp}) do
