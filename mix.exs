@@ -83,8 +83,14 @@ defmodule Money.Mixfile do
   def docs do
     [
       source_ref: "v#{@version}",
-      extras: ["README.md", "guides/parsing.md", "CHANGELOG.md", "LICENSE.md"],
-      groups_for_extras: [Guides: ["guides/parsing.md"]],
+      extras: [
+        "README.md",
+        "guides/upgrading.md",
+        "guides/parsing.md",
+        "CHANGELOG.md",
+        "LICENSE.md"
+      ],
+      groups_for_extras: [Guides: ["guides/upgrading.md", "guides/parsing.md"]],
       main: "readme",
       groups_for_modules: groups_for_modules(),
       logo: "logo.png",
