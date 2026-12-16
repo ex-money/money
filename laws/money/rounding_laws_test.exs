@@ -11,7 +11,8 @@ defmodule Money.RoundingLawsTest do
   # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
   # core of `Money.put_fraction/2`: P1; for `Money.Arithmetic.add/2`,
   # `sub/2` and `mult/2`: A1; for `add_money/2` and `sub_money/2`: A2; for
-  # `compare_money/2`: C1 and C2; for `sum_money/1`: M1 and M2; and for
+  # `compare_money/2`: C1 and C2; for `sum_money/1`: M1 and M2; for
+  # `negate_money/1` and `abs_money/1`: N1 to N4; and for
   # `Money.Arithmetic.div/2`: A3. The lemmas they use are in
   # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
   # `SpreadingLemmas.lean`, `IntegerLemmas.lean`, `FractionLemmas.lean`,
@@ -226,6 +227,23 @@ defmodule Money.RoundingLawsTest do
   # A2: a money of any currency, amount and format options.
   def money(currency, amount, format_options) do
     %Money{currency: currency, amount: amount, format_options: format_options}
+  end
+
+  # N1: the sign a negated amount has, positive for a zero.
+  def negated_sign(sign, coef) do
+    if coef == 0 do
+      1
+    else
+      -sign
+    end
+  end
+
+  # N2: a money negated twice.
+  def negated_twice(money) do
+    case Arithmetic.negate_money(money) do
+      {:ok, negated} -> Arithmetic.negate_money(negated)
+      error -> error
+    end
   end
 
   # R1 over options: a valid `:currency_digits` choice.
@@ -1723,6 +1741,92 @@ defmodule Money.RoundingLawsTest do
     # M1: a non-empty list of monies of one currency, with finite amounts
     # in range, sums exactly at the lowest exponent, with the last money's
     # format options.
+    # N1: negating a money with a finite amount flips the amount's sign,
+    # keeping its coefficient and exponent, so the value is negated exactly,
+    # and keeps the currency and format options. A zero is positive.
+    law negate_money_negates(currency, sign, coef, exp, options),
+      requires: sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp),
+      ensures:
+        Arithmetic.negate_money(money(currency, decimal(sign, coef, exp), options)) ==
+          {:ok, money(currency, decimal(negated_sign(sign, coef), coef, exp), options)},
+      proof: ~LEAN"""
+      simp only [«negate_money_negates:requires/5», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨signed, ci⟩, cn⟩, ei⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      have nonneg := ge_of cn
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      by_cases zero : c = 0
+      · subst zero
+        rcases sign_one with rfl | rfl <;>
+          simp [«negate_money_negates:ensures/5», «money/3», «decimal/3», «negated_sign/2»,
+            Arithmetic.«negate_money/1», Arithmetic.«negated/1», Lynx.Term.getMapKeys]
+      · have positive : 0 < c := by omega
+        rcases sign_one with rfl | rfl <;>
+          simp [«negate_money_negates:ensures/5», «money/3», «decimal/3», «negated_sign/2»,
+            Arithmetic.«negate_money/1», Arithmetic.«negated/1», Lynx.Term.getMapKeys, zero,
+            positive]
+      """
+
+    # N2: negating a money with a finite non-zero amount twice gives it back.
+    law negate_money_twice(currency, sign, coef, exp, options),
+      requires: sign in [1, -1] and is_integer(coef) and coef > 0 and is_integer(exp),
+      ensures:
+        negated_twice(money(currency, decimal(sign, coef, exp), options)) ==
+          {:ok, money(currency, decimal(sign, coef, exp), options)},
+      proof: ~LEAN"""
+      simp only [«negate_money_twice:requires/5», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨signed, ci⟩, cn⟩, ei⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have positive := gt_of cn
+      have nonzero : c ≠ 0 := by omega
+      rcases sign_one with rfl | rfl <;>
+        simp [«negate_money_twice:ensures/5», «money/3», «decimal/3», «negated_twice/1»,
+          Arithmetic.«negate_money/1», Arithmetic.«negated/1», Lynx.Term.getMapKeys, nonzero,
+          positive]
+      """
+
+    # N3: the absolute value of a money with a finite amount is positive,
+    # with the amount's coefficient and exponent, currency and format options.
+    law abs_money_absolute(currency, sign, coef, exp, options),
+      requires: sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp),
+      ensures:
+        Arithmetic.abs_money(money(currency, decimal(sign, coef, exp), options)) ==
+          {:ok, money(currency, decimal(1, coef, exp), options)},
+      proof: ~LEAN"""
+      simp only [«abs_money_absolute:requires/5», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨signed, ci⟩, cn⟩, ei⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have nonneg := ge_of cn
+      rcases sign_one with rfl | rfl <;>
+        simp [«abs_money_absolute:ensures/5», «money/3», «decimal/3»,
+          Arithmetic.«abs_money/1», Arithmetic.«absolute/1», Lynx.Term.getMapKeys, nonneg]
+      """
+
+    # N4: what is not a map is not a money, and is refused.
+    law negate_and_abs_refuse_non_money(value),
+      requires: not is_map(value),
+      ensures:
+        Arithmetic.negate_money(value) == {:error, :not_money} and
+          Arithmetic.abs_money(value) == {:error, :not_money},
+      proof: ~LEAN"""
+      cases value <;>
+        simp_all [«negate_and_abs_refuse_non_money:requires/1»,
+          «negate_and_abs_refuse_non_money:ensures/1», Erlang.erlang.«is_map/1»,
+          Erlang.erlang.«not/1», Arithmetic.«negate_money/1», Arithmetic.«abs_money/1»,
+          Lynx.Term.getMapKeys, Lynx.Term.true, Lynx.Term.false]
+      """
+
     law sum_money_exact(currency, entries),
       requires: match?([_ | _], entries) and entries?(entries),
       ensures: summed?(Arithmetic.sum_money(monies(currency, entries)), currency, entries),

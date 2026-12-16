@@ -192,6 +192,8 @@ The spike set this up on this branch, following Localize:
 
 ### Done
 
+* [x] **Prove N1 to N4 for `negate/1` and `abs/1`** — `Money.negate/1`, `negate!/1` and `abs/1` go through `Money.Arithmetic.negate_money/1` and `abs_money/1`, which flip or clear the amount's sign without Decimal, so wide amounts keep their digits and the caller's context plays no part; a zero is positive and a NaN kept, as before. Laws `negate_money_negates/5` (N1), `negate_money_twice/5` (N2), `abs_money_absolute/5` (N3) and `negate_and_abs_refuse_non_money/1` (N4). 2026-12-16, branch `formal-verification`.
+
 * [x] **Settle the rounding mode of `split/3` and Localize's rounding** — `split/3` documents its truncated share and `split_decimal/4` takes no mode, with S1 to S4 restated; Money keeps its own rounding core rather than Localize's `round_to_increment/3`. 2026-12-16, Kip.
 
 * [x] **Choose the first picks** — `round/2` and `split/3`, then every candidate in the table; all are proven. 2026-12-15, Kip.

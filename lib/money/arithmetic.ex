@@ -148,6 +148,35 @@ defmodule Money.Arithmetic do
     {:error, :not_money}
   end
 
+  @doc false
+  # Negates a money exactly: the amount's sign is flipped and its
+  # coefficient and exponent kept, so no digit is lost and the caller's
+  # `Decimal.Context` plays no part. A zero is positive and a NaN is kept,
+  # as `Decimal.negate/1` gives them.
+  @spec negate_money(term()) :: {:ok, Money.t()} | {:error, :invalid_amount | :not_money}
+  def negate_money(%Money{currency: currency, amount: amount, format_options: options}) do
+    with {:ok, negated} <- negated(amount) do
+      {:ok, %Money{currency: currency, amount: negated, format_options: options}}
+    end
+  end
+
+  def negate_money(_money) do
+    {:error, :not_money}
+  end
+
+  @doc false
+  # The absolute value of a money, exactly, as `negate_money/1` negates.
+  @spec abs_money(term()) :: {:ok, Money.t()} | {:error, :invalid_amount | :not_money}
+  def abs_money(%Money{currency: currency, amount: amount, format_options: options}) do
+    with {:ok, absolute} <- absolute(amount) do
+      {:ok, %Money{currency: currency, amount: absolute, format_options: options}}
+    end
+  end
+
+  def abs_money(_money) do
+    {:error, :not_money}
+  end
+
   @doc """
   Compares two decimals exactly.
 
@@ -462,6 +491,38 @@ defmodule Money.Arithmetic do
 
   defp money_operands(_left, _right) do
     {:error, :not_money}
+  end
+
+  defp negated(%Decimal{sign: sign, coef: :NaN, exp: exp}) when sign in [1, -1] do
+    {:ok, %Decimal{sign: sign, coef: :NaN, exp: exp}}
+  end
+
+  defp negated(%Decimal{sign: sign, coef: 0, exp: exp}) when sign in [1, -1] and is_integer(exp) do
+    {:ok, %Decimal{sign: 1, coef: 0, exp: exp}}
+  end
+
+  defp negated(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and ((is_integer(coef) and coef > 0) or coef == :inf) and
+              is_integer(exp) do
+    {:ok, %Decimal{sign: -sign, coef: coef, exp: exp}}
+  end
+
+  defp negated(_amount) do
+    {:error, :invalid_amount}
+  end
+
+  defp absolute(%Decimal{sign: sign, coef: :NaN, exp: exp}) when sign in [1, -1] do
+    {:ok, %Decimal{sign: sign, coef: :NaN, exp: exp}}
+  end
+
+  defp absolute(%Decimal{sign: sign, coef: coef, exp: exp})
+       when sign in [1, -1] and ((is_integer(coef) and coef >= 0) or coef == :inf) and
+              is_integer(exp) do
+    {:ok, %Decimal{sign: 1, coef: coef, exp: exp}}
+  end
+
+  defp absolute(_amount) do
+    {:error, :invalid_amount}
   end
 
   defp check_operand(%Decimal{sign: sign, coef: coef, exp: exp})

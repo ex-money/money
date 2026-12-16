@@ -1165,6 +1165,9 @@ defmodule Money do
   The absolute value of a `t:Money.t/0` amount.
   Returns a `t:Money.t/0` type with a positive sign for the amount.
 
+  The result is exact, whatever the precision of the amount, and does
+  not depend on the caller's `Decimal.Context`.
+
   ### Arguments
 
   * `money` is any valid `t:Money.t/0` type returned
@@ -1172,7 +1175,10 @@ defmodule Money do
 
   ### Returns
 
-  * a `t:Money.t/0`.
+  * a `t:Money.t/0`, or
+
+  * `{:error, {exception, message}}` if `money` is not a money or its
+    amount is not a `t:Decimal.t/0`.
 
   ### Examples
 
@@ -1181,9 +1187,12 @@ defmodule Money do
       Money.new(:USD, "100")
 
   """
-  @spec abs(money :: Money.t()) :: Money.t()
-  def abs(%Money{amount: amount} = money) do
-    %{money | amount: Decimal.abs(amount)}
+  @spec abs(money :: Money.t()) :: Money.t() | {:error, {module(), String.t()}}
+  def abs(money) do
+    case Money.Arithmetic.abs_money(money) do
+      {:ok, absolute} -> absolute
+      {:error, reason} -> {:error, sign_error(reason, "take the absolute value of", money)}
+    end
   end
 
   @doc """
@@ -2009,9 +2018,16 @@ defmodule Money do
 
   * `money_1` is any valid `t:Money.t/0` type.
 
+  The result is exact, whatever the precision of the amount, and does
+  not depend on the caller's `Decimal.Context`. A zero amount is
+  positive.
+
   ### Returns
 
-  * `{:ok, negated_money}` with the amount negated.
+  * `{:ok, negated_money}` with the amount negated, or
+
+  * `{:error, {exception, message}}` if `money` is not a money or its
+    amount is not a `t:Decimal.t/0`.
 
   ### Examples
 
@@ -2024,10 +2040,21 @@ defmodule Money do
   """
   @doc since: "5.18.0"
 
-  @spec negate(money :: Money.t()) :: {:ok, Money.t()}
+  @spec negate(money :: Money.t()) :: {:ok, Money.t()} | {:error, {module(), String.t()}}
 
-  def negate(%__MODULE__{amount: amount} = money) do
-    {:ok, Map.put(money, :amount, Decimal.negate(amount))}
+  def negate(money) do
+    case Money.Arithmetic.negate_money(money) do
+      {:ok, negated} -> {:ok, negated}
+      {:error, reason} -> {:error, sign_error(reason, "negate", money)}
+    end
+  end
+
+  defp sign_error(:invalid_amount, action, %Money{amount: amount}) do
+    {Money.InvalidAmountError, "Cannot #{action} amount #{inspect(amount)}"}
+  end
+
+  defp sign_error(_reason, action, money) do
+    {Money.Invalid, "Cannot #{action} #{inspect(money)}"}
   end
 
   @doc """
@@ -2057,8 +2084,11 @@ defmodule Money do
 
   @spec negate!(money :: Money.t()) :: Money.t() | no_return()
 
-  def negate!(%__MODULE__{amount: amount} = money) do
-    Map.put(money, :amount, Decimal.negate(amount))
+  def negate!(money) do
+    case negate(money) do
+      {:ok, negated} -> negated
+      {:error, {exception, message}} -> raise exception, message
+    end
   end
 
   @doc """

@@ -262,6 +262,58 @@ defmodule MoneyTest do
     assert Money.abs(Money.new(:USD, 100)) == Money.new(:USD, 100)
   end
 
+  describe "negate/1 and abs/1" do
+    test "are exact for amounts of any width and ignore the caller's context" do
+      amount = %Decimal{sign: -1, coef: Integer.pow(10, 40) + 1, exp: -2}
+      money = %Money{currency: :USD, amount: amount}
+
+      assert {:ok, %Money{amount: %Decimal{sign: 1, coef: coef, exp: -2}}} = Money.negate(money)
+      assert coef == Integer.pow(10, 40) + 1
+      assert %Money{amount: %Decimal{sign: 1, coef: ^coef, exp: -2}} = Money.abs(money)
+
+      Decimal.Context.with(%Decimal.Context{precision: 5}, fn ->
+        assert Money.negate!(Money.new(:USD, "123.4567")) == Money.new(:USD, "-123.4567")
+        assert Money.abs(Money.new(:USD, "-123.4567")) == Money.new(:USD, "123.4567")
+      end)
+    end
+
+    test "keep the format options, a positive zero and a NaN" do
+      money = Money.new(:USD, "-1.50", fractional_digits: 4)
+
+      assert {:ok, %Money{format_options: [fractional_digits: 4]}} = Money.negate(money)
+      assert %Money{format_options: [fractional_digits: 4]} = Money.abs(money)
+
+      for zero <- ["0", "-0", "-0.00"] do
+        money = %Money{currency: :USD, amount: Decimal.new(zero)}
+        assert {:ok, %Money{amount: %Decimal{sign: 1, coef: 0}}} = Money.negate(money)
+        assert %Money{amount: %Decimal{sign: 1, coef: 0}} = Money.abs(money)
+      end
+
+      nan = %Money{currency: :USD, amount: Decimal.new("NaN")}
+      assert Money.negate(nan) == {:ok, nan}
+      assert Money.abs(nan) == nan
+
+      infinity = %Money{currency: :USD, amount: Decimal.new("Infinity")}
+      negative_infinity = %Money{currency: :USD, amount: Decimal.new("-Infinity")}
+      assert Money.negate(infinity) == {:ok, negative_infinity}
+      assert Money.abs(negative_infinity) == infinity
+    end
+
+    test "return errors for what is not a money" do
+      bad_amount = %Money{currency: :USD, amount: 1}
+
+      assert Money.negate(bad_amount) ==
+               {:error, {Money.InvalidAmountError, "Cannot negate amount 1"}}
+
+      assert Money.abs(bad_amount) ==
+               {:error, {Money.InvalidAmountError, "Cannot take the absolute value of amount 1"}}
+
+      assert Money.negate(1) == {:error, {Money.Invalid, "Cannot negate 1"}}
+      assert Money.abs(1) == {:error, {Money.Invalid, "Cannot take the absolute value of 1"}}
+      assert_raise Money.Invalid, "Cannot negate 1", fn -> Money.negate!(1) end
+    end
+  end
+
   test "adding two money structs with same currency" do
     assert Money.add!(Money.new(:USD, 100), Money.new(:USD, 100)) == Money.new(:USD, 200)
   end

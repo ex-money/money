@@ -34,6 +34,8 @@ This is the changelog for Money v6.4.1, which is not yet released. For older cha
 
 * `Money.to_integer_exp/2`, through the new `Money.Rounding.integer_exp_decimal/4`, and `Money.normalize/1` keep every digit of an amount wider than 34 digits and no longer follow the caller's `Decimal.Context` (USD 10^40 + 0.125 lost its 12 cents). `Money.to_integer_exp/2` returns an error for a NaN amount and a value that is not a money, where it raised.
 
+* `Money.negate/1`, `negate!/1` and `abs/1` are exact through the new `Money.Arithmetic.negate_money/1` and `abs_money/1`, where they rounded to the caller's `Decimal.Context` and lost digits of amounts wider than 34. They return `{:error, {exception, message}}` for what is not a money, where they raised.
+
 * `Money.sum/2` returns `{:error, {exception, message}}` where it raised: for an empty list, a value that is not a money, and an add error before the last money. It adds monies of one currency exactly through the new `Money.Arithmetic.sum_money/1`.
 
 * `Money.compare/2`, `cmp/2`, `min/2`, `max/2` and `clamp/3` return `{:error, {exception, message}}` where they raised: for a NaN amount and a value that is not a money. They compare exactly with integers through the new `Money.Arithmetic.compare/2`.
