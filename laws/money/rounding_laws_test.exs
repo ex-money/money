@@ -190,6 +190,76 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
+  def invalid_error?({:error, :invalid_arguments}) do
+    true
+  end
+
+  def invalid_error?(_result) do
+    false
+  end
+
+  # A decimal's value as an integer number of `10 ^ lowest`, for an
+  # exponent at least `lowest`.
+  def value_at(sign, coef, exp, lowest) do
+    sign * coef * Integer.pow(10, exp - lowest)
+  end
+
+  # S1: `parts` shares and the remainder add up to the amount exactly,
+  # compared as integers at the lowest of the three exponents.
+  def conserved?(
+        {:ok,
+         {%Decimal{sign: share_sign, coef: share_coef, exp: share_exp},
+          %Decimal{sign: remainder_sign, coef: remainder_coef, exp: remainder_exp}}},
+        sign,
+        coef,
+        exp,
+        parts
+      )
+      when is_integer(share_coef) and is_integer(remainder_coef) do
+    lowest = Kernel.min(exp, Kernel.min(share_exp, remainder_exp))
+
+    value_at(sign, coef, exp, lowest) ==
+      parts * value_at(share_sign, share_coef, share_exp, lowest) +
+        value_at(remainder_sign, remainder_coef, remainder_exp, lowest)
+  end
+
+  def conserved?(_result, _sign, _coef, _exp, _parts) do
+    false
+  end
+
+  # S2: the share is rounded as `shaped?/4` says, and the remainder is a
+  # finite decimal.
+  def split_shaped?({:ok, {share, %Decimal{coef: remainder_coef}}}, sign, digits, increment)
+      when is_integer(remainder_coef) do
+    shaped?({:ok, share}, sign, digits, increment)
+  end
+
+  def split_shaped?(_result, _sign, _digits, _increment) do
+    false
+  end
+
+  # S3: the remainder is zero or has the amount's sign, and is less than
+  # one rounding unit (the increment at `digits` fraction digits) for each
+  # part, compared at the lower of its exponent and the unit's.
+  def bounded?(
+        {:ok, {_share, %Decimal{sign: remainder_sign, coef: remainder_coef, exp: remainder_exp}}},
+        sign,
+        parts,
+        digits,
+        increment
+      )
+      when is_integer(remainder_coef) do
+    lowest = Kernel.min(remainder_exp, -digits)
+
+    (remainder_coef == 0 or remainder_sign == sign) and
+      value_at(1, remainder_coef, remainder_exp, lowest) <
+        parts * value_at(1, increment, -digits, lowest)
+  end
+
+  def bounded?(_result, _sign, _parts, _digits, _increment) do
+    false
+  end
+
   laws "rounding" do
     postlude ["rounding_lemmas"]
 
@@ -402,6 +472,177 @@ defmodule Money.RoundingLawsTest do
         (ge_of cn2) positive (at_most_eval ordered)
       simp [«round_decimal_monotone:ensures/9», «decimal/3», «not_above?/2», rounded1, rounded2,
         Lynx.Term.getMapKeys, monotone]
+      """
+
+    # S1: conservation.
+    law split_decimal_conserves(sign, coef, exp, parts, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(parts) and parts >= 1 and
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+          mode?(mode),
+      ensures:
+        conserved?(
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode),
+          sign,
+          coef,
+          exp,
+          parts
+        ),
+      proof: ~LEAN"""
+      simp only [«split_decimal_conserves:requires/7», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩,
+        moded⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have split := split_decimal_eval m named s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
+        (ge_of dn) (gt_of ip) (ge_of pp)
+      have conserved := split_conserved s c e d i p sign_one (ge_of cn) (gt_of ip) (ge_of pp)
+      simp [«split_decimal_conserves:ensures/7», decimal_eval, split, conserved]
+      """
+
+    # S2: the share is a non-negative multiple of the increment at
+    # `digits` fraction digits, with the amount's sign.
+    law split_decimal_shaped(sign, coef, exp, parts, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(parts) and parts >= 1 and
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+          mode?(mode),
+      ensures:
+        split_shaped?(
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode),
+          sign,
+          digits,
+          increment
+        ),
+      proof: ~LEAN"""
+      simp only [«split_decimal_shaped:requires/7», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩,
+        moded⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have split := split_decimal_eval m named s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
+        (ge_of dn) (gt_of ip) (ge_of pp)
+      obtain ⟨share, left⟩ := split_nonneg c e d i p (ge_of cn) (gt_of ip) (ge_of pp)
+      have shaped := split_shaped s _ _ (min e (-d)) d i share left (gt_of ip)
+      simp [«split_decimal_shaped:ensures/7», decimal_eval, split, shaped]
+      """
+
+    # S3: the remainder has the amount's sign and is less than `parts` units.
+    law split_decimal_bounded(sign, coef, exp, parts, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(parts) and parts >= 1 and
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+          mode?(mode),
+      ensures:
+        bounded?(
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode),
+          sign,
+          parts,
+          digits,
+          increment
+        ),
+      proof: ~LEAN"""
+      simp only [«split_decimal_bounded:requires/7», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩,
+        moded⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have split := split_decimal_eval m named s c e d i p sign_one (ge_of cn) (ge_of ea) (le_of eb)
+        (ge_of dn) (gt_of ip) (ge_of pp)
+      have bounded := split_bounded s c e d i p (ge_of cn) (gt_of ip) (ge_of pp)
+      simp [«split_decimal_bounded:ensures/7», decimal_eval, split, bounded]
+      """
+
+    # S4, with S1 to S3, which return `{:ok, {share, remainder}}` for every
+    # finite amount and valid arguments: an exponent outside -6176 to 6144
+    # returns an error.
+    law split_decimal_refuses_exponents(sign, coef, exp, parts, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          (exp < -6176 or exp > 6144),
+      ensures:
+        exponent_error?(
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode)
+        ),
+      proof: ~LEAN"""
+      simp only [«split_decimal_refuses_exponents:requires/7», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true, Lynx.Except.orElse_eq_true] at requires
+      obtain ⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, outside⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨s, rfl, -⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have keys_coef := decimal_keys_coef s c e
+      have keys_exp := decimal_keys_exp s c e
+      by_cases small : e < -6176
+      · simp [«split_decimal_refuses_exponents:ensures/7», decimal_eval, «exponent_error?/1»,
+          Rounding.«split_decimal/5», keys_coef, keys_exp, small]
+      · have large : 6144 < e := by
+          simp [small] at outside
+          omega
+        simp [«split_decimal_refuses_exponents:ensures/7», decimal_eval, «exponent_error?/1»,
+          Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
+          large]
+      """
+
+    # S4: parts that are not a positive integer return an error.
+    law split_decimal_refuses_parts(sign, coef, exp, parts, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and not (is_integer(parts) and parts >= 1),
+      ensures:
+        invalid_error?(
+          Rounding.split_decimal(decimal(sign, coef, exp), parts, digits, increment, mode)
+        ),
+      proof: ~LEAN"""
+      simp only [«split_decimal_refuses_parts:requires/7», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, invalid⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨s, rfl, -⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have keys_coef := decimal_keys_coef s c e
+      have keys_exp := decimal_keys_exp s c e
+      have small : ¬ e < -6176 := by have := ge_of ea; omega
+      have large : ¬ 6144 < e := by have := le_of eb; omega
+      by_cases whole : ∃ n, parts = .integer n
+      · obtain ⟨n, rfl⟩ := whole
+        have below : n < 1 := by simpa using invalid
+        simp [«split_decimal_refuses_parts:ensures/7», decimal_eval, «invalid_error?/1»,
+          Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
+          large, below,
+          Erlang.erlang.«not/1»]
+      · have other : Erlang.erlang.«is_integer/1» parts = .ok (.atom "false") := by
+          cases parts <;> simp_all [Erlang.erlang.«is_integer/1», Lynx.Term.false]
+        simp [«split_decimal_refuses_parts:ensures/7», decimal_eval, «invalid_error?/1»,
+          Rounding.«split_decimal/5», Rounding.«round_quotient/5», keys_coef, keys_exp, small,
+          large, other,
+          Erlang.erlang.«not/1»]
       """
   end
 end

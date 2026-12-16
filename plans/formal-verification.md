@@ -1,6 +1,6 @@
 # Formal verification with Lynx
 
-**Status:** planning, 2026-12-15
+**Status:** planning, 2026-12-16
 
 This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.4.1; the Decimal context question is open. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
@@ -60,6 +60,8 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 * **An unknown currency raises** — `round/2` returns `{:error, …}`, which `split_with_rounding/3` passes to `mult!/2`. The `@spec` says `{Money.t(), Money.t()}`. Fixed for 6.4.1: the error from `round/2` is returned, and the `@spec` names it.
 
 * **A long amount's remainder takes the other sign** — `split_with_rounding/3` rounded the quotient `Money.Arithmetic.div/2` had already rounded to 34 digits, so for an amount of 33 or more digits just below a multiple of the parts the share crossed the unit boundary and the `:down` retry, rounding the same quotient, could not recover: USD 140.01999999999999999999999999999999 in 7001 parts left -1E-32, and 268 of 336 constructed amounts of 34 to 42 digits failed S3. An exponent above 6144 or below -6176 raised from `div!/2`. Found while stating S3 (2026-12-15) and fixed for 6.4.1: `Money.Rounding.split_decimal/5` rounds the exact quotient with `round_quotient/5` and computes the remainder with integers; the share is unchanged on 1,910,160 ordinary cases.
+
+* **The rounding mode never changes a split** — the proof of S1 to S3 shows that a remainder of the money's sign below `n` units leaves one share only, the quotient truncated to whole units: a mode that rounds away from zero leaves a remainder of the other sign, and the `:down` retry undoes it. So `:rounding_mode` has no effect on `split/3` for a finite amount, though the doc describes it as rounding with the mode. Found while proving S3 (2026-12-16); open for Kip.
 
 ### `Money.spread/3`
 
@@ -189,13 +191,17 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Prove R1 for invalid arguments** — that `round_decimal/4` returns `{:error, :invalid_arguments}` rather than raising for digits, an increment or a mode outside their ranges; best done once the options are resolved in the core.
 
-* [ ] **Prove S1 to S4** — conservation, rounded share, bounded remainder and totality over `Money.Rounding.split_decimal/5`, the core of `split/3` since the long-amount fix; `round_quotient/5` is `round_decimal/4` with the denominator times the parts, so its lemmas follow R2 and R3's. Then S5 for `spread/3` if it is cheap, after checking `spread/3` for the same 34-digit quotient defect.
+* [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
+
+* [ ] **Prove S5 for `spread/3`** — after checking `spread/3` for the 34-digit quotient defect fixed in `split/3`, and if the law is cheap.
 
 * [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
 
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Prove S1 to S4 over `split_decimal/5`** — in `laws/money/rounding_laws_test.exs` with `rounding_lemmas/SplittingLemmas.lean`: `split_decimal_conserves/7` (S1), `split_decimal_shaped/7` (S2) and `split_decimal_bounded/7` (S3) for every finite amount with exponent -6176 to 6144, parts, digits, increment and mode, which also gives S4's `{:ok, {share, remainder}}`; `split_decimal_refuses_exponents/7` and `split_decimal_refuses_parts/7` the S4 errors. `split_decimal_eval` shows the share is always the truncated quotient. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove R6 over `Money.round/2`** — `round_returns_tokens/3` in `laws/money_laws_test.exs`: a money whose currency is a nine-byte binary (a digital token) comes back unchanged, whatever its amount and options. 2026-12-15, branch `formal-verification`.
 
