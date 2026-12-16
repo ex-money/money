@@ -71,7 +71,7 @@ All reproduced on this branch at `c2b7495` with Elixir 1.20.5 on OTP 29.2, Decim
 
 * **Cash shares do not add up, and wide amounts spread unevenly** — `spread/3` rounded the amount to the currency's digits but each share with the caller's options, so with `currency_digits: :cash` the last share was rounded again and the shares missed the total (`:DKK` 1.01 in two cash halves gave 0.50 + 0.50). Integer and float portions went through float division in `prop_remaining/2`, so USD 1E40 in thirds gave shares 1E24 apart, and monies through a 34-digit quotient. Fixed for 6.4.1 (2026-12-16): `Money.Rounding.spread_decimal/5` rounds the amount with the options and computes every share with integers, exactly; floats are read as their shortest decimals. A digital token's shares are quotients to 34 digits.
 
-* **`to_integer_exp/2` loses digits beyond 34** — `Money.to_integer_exp(USD 100000465116279069767441860465116.28)` returns the coefficient `…630` and a remainder of -0.02. Found while testing the `spread/3` fix (2026-12-16); not fixed.
+* **`to_integer_exp/2` loses digits beyond 34** — `Money.to_integer_exp(USD 100000465116279069767441860465116.28)` returned the coefficient `…630` and a remainder of -0.02, and followed the caller's context. Found while testing the `spread/3` fix and fixed, 2026-12-16.
 
 ### Arithmetic
 
@@ -155,7 +155,7 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 ## Later candidates
 
-* **`to_integer_exp/2` and `from_integer/3`** — E1: `integer × 10^exponent + remainder = money` exactly. E2: `to_integer_exp(from_integer(i, c, o), o) = {code, i, -d, zero}` when `i × 10^-d` is a multiple of `u`. Both need pick 1's core. `integer_amount/2` calls `Localize.Utils.Math.power_of_10/1`, whose 327 clauses in Localize 1.12.1 Lean could not elaborate (Localize replaced them with a tuple on its branch), so the law needs that Localize release or `Integer.pow/2`.
+* **`to_integer_exp/2` and `from_integer/3`** — E1: `integer × 10^exponent + remainder = money` exactly. E2: `to_integer_exp(from_integer(i, c, o), o) = {code, i, -d, zero}` when `i × 10^-d` is a multiple of `u`. Both need pick 1's core. `integer_amount/2` now uses `Integer.pow/2` (2026-12-16), so the law no longer waits on Localize's `power_of_10/1`.
 
 * **Arithmetic** — over `Money.Arithmetic`, which reads no process state. A1: `add/2`, `sub/2` and `mult/2` are exact (the result's value is the exact sum, difference or product of the operands' values); A2: two currencies always give `{:error, …}`; A3: `div/2`'s quotient is within half a unit in its 34th digit of the exact quotient.
 
@@ -197,13 +197,13 @@ The spike set this up on this branch, following Localize:
 
 * [ ] **Decide the rounding mode in `split/3`** — the mode never changes a split (see "Defects found while surveying"): either document that the share is truncated and round with `:down` alone in `split_decimal/5`, or define what a mode should do with a remainder of either sign.
 
-* [ ] **Fix `to_integer_exp/2` beyond 34 digits** — it scales the amount through the Decimal context; see "Defects found while surveying".
-
 * [ ] **Prove A1 to A3 for `Money.Arithmetic`** — exact `add/2`, `sub/2` and `mult/2`, the currency check, and `div/2` within half a unit of its last digit.
 
 * [ ] **Prove P1 for `put_fraction/2`** — the result's integer part is the amount's truncated integer part and its fraction is `upto × 10^-d`.
 
 ### Done
+
+* [x] **Fix `to_integer_exp/2` beyond 34 digits** — the integer comes from the rounded amount with integer arithmetic and `Money.normalize/1` strips zeros exactly through `Money.Arithmetic.normalize/1`, so neither loses digits nor follows the caller's context; NaN and non-money return errors. 2026-12-16, branch `formal-verification`.
 
 * [x] **Prove S5's errors** — `spread_decimal_refuses_zero_sums/7` (`{:error, :zero_portions}` for valid portions whose exact sum is zero), `spread_decimal_refuses_no_portions/6` (`{:error, :invalid_arguments}` for `[]`) and `spread_decimal_refuses_exponents/11` (`{:error, :exponent_out_of_range}` for valid portions, then a finite decimal with an exponent outside -6176 to 6144, then any portions). 2026-12-16, branch `formal-verification`.
 

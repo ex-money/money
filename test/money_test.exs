@@ -1061,6 +1061,81 @@ defmodule MoneyTest do
     assert Money.to_integer_exp(Money.new(:USD, -1234)) == {:USD, -123_400, -2, Money.new(:USD, 0)}
   end
 
+  test "that to_integer_exp keeps every digit of an amount wider than 34 digits" do
+    wide = %Money{
+      currency: :USD,
+      amount: Decimal.new(1, 10_000_046_511_627_906_976_744_186_046_511_628, -2)
+    }
+
+    assert {:USD, 10_000_046_511_627_906_976_744_186_046_511_628, -2, remainder} =
+             Money.to_integer_exp(wide)
+
+    assert Decimal.eq?(remainder.amount, 0)
+
+    wider = %Money{currency: :USD, amount: Decimal.new(-1, Integer.pow(10, 43) + 125, -3)}
+    expected = -(Integer.pow(10, 42) + 12)
+
+    assert {:USD, ^expected, -2, remainder} = Money.to_integer_exp(wider)
+    assert Decimal.eq?(remainder.amount, Decimal.new("-0.005"))
+  end
+
+  test "that normalize keeps every digit, whatever the caller's Decimal context" do
+    task =
+      Task.async(fn ->
+        Decimal.Context.set(%Decimal.Context{precision: 5})
+        wide = %Money{currency: :USD, amount: Decimal.new(-1, Integer.pow(10, 40) + 1_200, -2)}
+        Money.normalize(wide)
+      end)
+
+    assert %Money{amount: %Decimal{sign: -1, coef: coef, exp: 0}} = Task.await(task)
+    assert coef == Integer.pow(10, 38) + 12
+  end
+
+  test "that to_integer_exp does not follow the caller's Decimal context" do
+    task =
+      Task.async(fn ->
+        Decimal.Context.set(%Decimal.Context{precision: 5})
+        Money.to_integer_exp(Money.new(:USD, "1234567.891"))
+      end)
+
+    assert {:USD, 123_456_789, -2, remainder} = Task.await(task)
+    assert Decimal.eq?(remainder.amount, Decimal.new("0.001"))
+  end
+
+  test "that to_integer_exp returns an error for NaN, Infinity and a value that is not a money" do
+    nan = %Money{currency: :USD, amount: Decimal.new("NaN")}
+    infinity = %Money{currency: :USD, amount: Decimal.new("Infinity")}
+
+    assert {:error, {Money.InvalidAmountError, _}} = Money.to_integer_exp(nan)
+    assert {:error, {Money.InvalidAmountError, _}} = Money.to_integer_exp(infinity)
+    assert {:error, {Money.Invalid, _}} = Money.to_integer_exp(:USD)
+    assert {:error, {ArgumentError, _}} = Money.to_integer_exp(Money.new(:USD, 1), :bogus)
+  end
+
+  property "to_integer_exp gives an integer and remainder that add up to the amount" do
+    check all(
+            sign <- StreamData.member_of([1, -1]),
+            coef <- StreamData.integer(0..Integer.pow(10, 45)),
+            exp <- StreamData.integer(-8..4),
+            digits <- StreamData.integer(0..6)
+          ) do
+      money = %Money{currency: :USD, amount: Decimal.new(sign, coef, exp)}
+
+      assert {:USD, integer, exponent, remainder} =
+               Money.to_integer_exp(money, currency_digits: digits)
+
+      %Decimal{sign: remainder_sign, coef: remainder_coef, exp: remainder_exp} = remainder.amount
+      lowest = Enum.min([exp, exponent, remainder_exp])
+      amount_units = sign * coef * Integer.pow(10, exp - lowest)
+      integer_units = integer * Integer.pow(10, exponent - lowest)
+      remainder_units = remainder_sign * remainder_coef * Integer.pow(10, remainder_exp - lowest)
+
+      assert exponent == -digits
+      assert integer_units + remainder_units == amount_units
+      assert 2 * abs(remainder_units) <= Integer.pow(10, exponent - lowest)
+    end
+  end
+
   test "json encoding for Jason" do
     assert :json.encode(
              Money.new("0.0020", :USD) == {:ok, "{\"currency\":\"USD\",\"amount\":\"0.0020\"}"}

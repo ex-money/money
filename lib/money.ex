@@ -3342,7 +3342,7 @@ defmodule Money do
   @doc since: "5.0.0"
 
   def normalize(%Money{amount: amount} = money) do
-    %{money | amount: Decimal.normalize(amount)}
+    %{money | amount: Money.Arithmetic.normalize(amount)}
   end
 
   @deprecated "Use Money.normalize/1 instead."
@@ -3380,7 +3380,8 @@ defmodule Money do
   * a tuple of the form `{currency_code, integer, exponent, remainder}`, or
 
   * `{:error, {exception, message}}` if the money's currency cannot
-    be resolved.
+    be resolved, the options are invalid, the amount is not finite or
+    `money` is not a `t:Money.t/0`.
 
   ### Examples
 
@@ -3398,21 +3399,40 @@ defmodule Money do
   @spec to_integer_exp(Money.t(), Keyword.t()) ::
           {atom() | String.t(), integer(), integer(), Money.t()}
           | {:error, {module(), String.t()}}
-  def to_integer_exp(%Money{} = money, options \\ []) do
-    # `round/2` returns an error tuple when the money's currency cannot be
-    # resolved; propagate it rather than crashing in `normalize/1`.
+  def to_integer_exp(money, options \\ [])
+
+  def to_integer_exp(%Money{} = money, options) do
+    # The integer is read from the rounded amount with integer arithmetic,
+    # so it keeps every digit and does not follow the caller's
+    # `Decimal.Context`.
     with %Money{} = rounded <- Money.round(money, options),
-         new_money = Money.normalize(rounded),
-         {:ok, remainder} <- Money.sub(money, new_money),
+         {:ok, remainder} <- Money.sub(money, normalize(rounded)),
          {:ok, currency} <- Money.Currency.currency_for_code(money.currency),
-         {:ok, exponent, _options} <- digits_from_options(currency, options) do
-      {money.currency, integer_amount(new_money, exponent), -exponent, remainder}
+         {:ok, digits, _options} <- digits_from_options(currency, options),
+         {:ok, integer} <- integer_amount(rounded.amount, digits) do
+      {money.currency, integer, -digits, remainder}
     end
   end
 
-  defp integer_amount(%Money{amount: amount}, exponent) do
-    exponent_adjustment = Kernel.abs(-exponent - amount.exp)
-    Localize.Utils.Math.power_of_10(exponent_adjustment) * amount.coef * amount.sign
+  def to_integer_exp(other, _options) do
+    {:error, {Money.Invalid, "Cannot convert #{inspect(other)} to an integer"}}
+  end
+
+  # The rounded amount is a whole number of units of 10 ** -digits, so
+  # the division is exact.
+  defp integer_amount(%Decimal{sign: sign, coef: coef, exp: exp}, digits)
+       when is_integer(coef) do
+    shift = exp + digits
+
+    if shift >= 0 do
+      {:ok, sign * coef * Integer.pow(10, shift)}
+    else
+      {:ok, sign * Kernel.div(coef, Integer.pow(10, -shift))}
+    end
+  end
+
+  defp integer_amount(amount, _digits) do
+    {:error, {Money.InvalidAmountError, "Cannot convert #{inspect(amount)} to an integer"}}
   end
 
   @doc """

@@ -157,6 +157,44 @@ defmodule Money.Arithmetic do
     end
   end
 
+  @doc """
+  Removes the trailing zeros of a decimal's coefficient exactly.
+
+  Unlike `Decimal.normalize/1` it never rounds the coefficient to the
+  precision of the caller's `Decimal.Context`, so no digit is lost.
+
+  ### Arguments
+
+  * `decimal` is any `t:Decimal.t/0`.
+
+  ### Returns
+
+  * the decimal with no trailing zeros in its coefficient. A zero has
+    exponent 0, and NaN and ±Infinity are returned unchanged.
+
+  ### Examples
+
+      iex> Money.Arithmetic.normalize(Decimal.new("42.00"))
+      Decimal.new("42")
+
+      iex> Money.Arithmetic.normalize(Decimal.new("-0.000"))
+      Decimal.new("-0")
+
+  """
+  @spec normalize(Decimal.t()) :: Decimal.t()
+  def normalize(%Decimal{coef: 0} = decimal) do
+    %{decimal | exp: 0}
+  end
+
+  def normalize(%Decimal{coef: coef, exp: exp} = decimal) when is_integer(coef) do
+    zeros = trailing_zeros(coef, 0)
+    %{decimal | coef: Kernel.div(coef, Integer.pow(10, zeros)), exp: exp + zeros}
+  end
+
+  def normalize(%Decimal{} = decimal) do
+    decimal
+  end
+
   defp check_divisor(%Decimal{coef: 0}) do
     {:error, :division_by_zero}
   end
