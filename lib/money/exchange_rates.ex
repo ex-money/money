@@ -158,6 +158,16 @@ defmodule Money.ExchangeRates do
   configuration merged from the configured exchange rates
   retriever module.
 
+  ### Returns
+
+  * a `t:Money.ExchangeRates.Config.t/0` built from the application
+    environment and updated by the retriever module's `c:init/1`.
+
+  ### Example
+
+      Money.ExchangeRates.config().api_module
+      #=> Money.ExchangeRates.OpenExchangeRates
+
   """
   @spec config() :: Money.ExchangeRates.Config.t()
   def config do
@@ -210,6 +220,16 @@ defmodule Money.ExchangeRates do
   @doc """
   Returns the default configuration for the exchange rates retriever.
 
+  ### Returns
+
+  * a `t:Money.ExchangeRates.Config.t/0` built from the application
+    environment, before the retriever module's `c:init/1` updates it.
+
+  ### Example
+
+      Money.ExchangeRates.default_config().retrieve_every
+      #=> 300000
+
   """
   @spec default_config() :: Money.ExchangeRates.Config.t()
   def default_config do
@@ -232,16 +252,21 @@ defmodule Money.ExchangeRates do
   @doc """
   Returns the latest exchange rates.
 
-  Returns:
-
-  * `{:ok, rates}` if exchange rates are successfully retrieved. `rates` is a map of
-    exchange rates.
-
-  * `{:error, reason}` if no exchange rates can be returned.
-
   This function looks up the latest exchange rates in an ETS table
   called `:exchange_rates`. The actual retrieval of rates is requested
   through `Money.ExchangeRates.Retriever.latest_rates/0`.
+
+  ### Returns
+
+  * `{:ok, rates}` if exchange rates are successfully retrieved. `rates`
+    is a map of currency codes to `t:Decimal.t/0` rates, or
+
+  * `{:error, {exception, message}}` if no exchange rates can be returned.
+
+  ### Example
+
+      Money.ExchangeRates.latest_rates()
+      #=> {:ok, %{AUD: Decimal.new("1.52"), EUR: Decimal.new("0.92"), USD: Decimal.new("1"), ...}}
 
   """
   @spec latest_rates() :: {:ok, t()} | {:error, {module(), binary}}
@@ -252,20 +277,29 @@ defmodule Money.ExchangeRates do
   @doc """
   Returns historic exchange rates.
 
-  * `date` is a `t:Date.t/0` or any date-compatible map or struct (`t:Calendar.date/0`).
-
-  Returns:
-
-  * `{:ok, rates}` if exchange rates are successfully retrieved. `rates` is a map of
-    exchange rates.
-
-  * `{:error, reason}` if no exchange rates can be returned.
-
-  **Note:** All dates are expected to be in the Calendar.ISO calendar.
-
   This function looks up the historic exchange rates in an ETS table
   called `:exchange_rates`. The actual retrieval of rates is requested
   through `Money.ExchangeRates.Retriever.historic_rates/1`.
+
+  ### Arguments
+
+  * `date` is a `t:Date.t/0` or any date-compatible map or struct
+    (`t:Calendar.date/0`) in the `Calendar.ISO` calendar, or a
+    `t:Date.Range.t/0`.
+
+  ### Returns
+
+  * `{:ok, rates}` if exchange rates are successfully retrieved. `rates`
+    is a map of currency codes to `t:Decimal.t/0` rates, or
+
+  * `{:error, {exception, message}}` if no exchange rates can be returned.
+
+  * For a `t:Date.Range.t/0`, a list of those results, one per date.
+
+  ### Example
+
+      Money.ExchangeRates.historic_rates(~D[2026-01-02])
+      #=> {:ok, %{AUD: Decimal.new("1.49"), EUR: Decimal.new("0.96"), USD: Decimal.new("1"), ...}}
 
   """
   @spec historic_rates(Calendar.date()) :: {:ok, t()} | {:error, {module(), binary}}
@@ -276,8 +310,20 @@ defmodule Money.ExchangeRates do
   end
 
   @doc """
-  Returns `true` if the latest exchange rates are available
-  and `false` otherwise.
+  Returns whether the latest exchange rates are available.
+
+  ### Returns
+
+  * `true` if the latest exchange rates have been retrieved and the
+    exchange rate service is running, or
+
+  * `false` otherwise.
+
+  ### Example
+
+      Money.ExchangeRates.latest_rates_available?()
+      #=> true
+
   """
   @spec latest_rates_available?() :: boolean
   def latest_rates_available? do

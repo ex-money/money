@@ -234,18 +234,20 @@ An optional callback module can also be defined.  This module defines a `rates_r
 
 `Money` provides a set of configuration keys to customize behaviour. The default configuration is:
 
-    config :ex_money,
-      exchange_rates_retrieve_every: :never,
-      api_module: Money.ExchangeRates.OpenExchangeRates,
-      callback_module: Money.ExchangeRates.Callback,
-      exchange_rates_cache_module: Money.ExchangeRates.Cache.Ets,
-      preload_historic_rates: nil,
-      retriever_options: nil,
-      log_failure: :warning,
-      log_info: :info,
-      log_success: nil,
-      json_library: Jason,
-      exclude_protocol_implementations: []
+```elixir
+config :ex_money,
+  exchange_rates_retrieve_every: :never,
+  api_module: Money.ExchangeRates.OpenExchangeRates,
+  callback_module: Money.ExchangeRates.Callback,
+  exchange_rates_cache_module: Money.ExchangeRates.Cache.Ets,
+  preload_historic_rates: nil,
+  retriever_options: nil,
+  log_failure: :warning,
+  log_info: :info,
+  log_success: nil,
+  json_library: Jason,
+  exclude_protocol_implementations: []
+```
 
 ### Configuration key definitions
 
@@ -331,13 +333,17 @@ Some examples of configuring the `:preload_historic_rates` key follow:
 
 If you plan to use the provided Open Exchange Rates module to retrieve exchange rates then you should also provide the addition configuration key for `app_id`:
 
-      config :ex_money,
-        open_exchange_rates_app_id: "your_app_id"
+```elixir
+config :ex_money,
+  open_exchange_rates_app_id: "your_app_id"
+```
 
-  or configure it via environment variable, for example:
+Or configure it via environment variable, for example:
 
-      config :ex_money,
-        open_exchange_rates_app_id: {:system, "OPEN_EXCHANGE_RATES_APP_ID"}
+```elixir
+config :ex_money,
+  open_exchange_rates_app_id: {:system, "OPEN_EXCHANGE_RATES_APP_ID"}
+```
 
 The default exchange rate retrieval module is provided in `Money.ExchangeRates.OpenExchangeRates` which can be used as a example to implement your own retrieval module for  other services.
 
@@ -357,9 +363,11 @@ To support runtime (re-)configuration the following functions are provided:
 
 Keys can also be configured to retrieve values from environment variables.  This lookup is done at runtime to facilitate deployment strategies.  If the value of a configuration key is `{:system, "some_string"}` then `"some_string"` is interpreted as an environment variable name which is passed to `System.get_env/2`.  An example configuration might be:
 
-    config :ex_money,
-      exchange_rates_retrieve_every: {:system, "RETRIEVE_EVERY"},
-      open_exchange_rates_app_id: {:system, "OPEN_EXCHANGE_RATES_APP_ID"}
+```elixir
+config :ex_money,
+  exchange_rates_retrieve_every: {:system, "RETRIEVE_EVERY"},
+  open_exchange_rates_app_id: {:system, "OPEN_EXCHANGE_RATES_APP_ID"}
+```
 
 Note that the `{:system, "ENV KEY"}` approach is **not** currently supported for the `:preload_historic_rates` configuration key.
 
@@ -369,8 +377,10 @@ The exchange rate retriever is currently started automatically by `ex_money` for
 
 To migrate, set `auto_start_exchange_rate_service: false` in your configuration:
 
-    config :ex_money,
-      auto_start_exchange_rate_service: false
+```elixir
+config :ex_money,
+  auto_start_exchange_rate_service: false
+```
 
 **If you use the exchange rate service**, also add `Money.ExchangeRates.Retriever` to your supervision tree:
 
@@ -383,16 +393,18 @@ children = [
 
 **If you do not use the exchange rate service**, setting `auto_start_exchange_rate_service: false` is sufficient.
 
-                                    +-----------------+
-                                    |                 |
-    +-----------+                   |   api_module    |-> External Service
-    |           |-----------------> |                 |
-    | Retriever |                   +-----------------+
-    |           |-----------------> +-----------------+
-    +-----------+                   |                 |
-                                    | callback_module |
-                                    |                 |
-                                    +-----------------+
+```text
+                                +-----------------+
+                                |                 |
++-----------+                   |   api_module    |-> External Service
+|           |-----------------> |                 |
+| Retriever |                   +-----------------+
+|           |-----------------> +-----------------+
++-----------+                   |                 |
+                                | callback_module |
+                                |                 |
+                                +-----------------+
+```
 
 On startup, `Money.ExchangeRates.Retriever` will schedule the first retrieval immediately and then every `:exchange_rates_retrieve_every` milliseconds thereafter.
 
@@ -420,26 +432,28 @@ end
 
 ### Creating a %Money{} struct
 
-    iex> Money.new(:USD, 100)
-    Money.new(:USD, "100")
+```elixir
+iex> Money.new(:USD, 100)
+Money.new(:USD, "100")
 
-    iex> Money.new(100, :USD)
-    Money.new(:USD, "100")
+iex> Money.new(100, :USD)
+Money.new(:USD, "100")
 
-    iex> Money.new("CHF", "130.02")
-    Money.new(:CHF, "130.02")
+iex> Money.new("CHF", "130.02")
+Money.new(:CHF, "130.02")
 
-    iex> Money.new("thb", 11)
-    Money.new(:THB, "11")
+iex> Money.new("thb", 11)
+Money.new(:THB, "11")
 
-    iex> Money.new("1.000,99", :EUR, locale: "de")
-    Money.new(:EUR, "1000.99")
+iex> Money.new("1.000,99", :EUR, locale: "de")
+Money.new(:EUR, "1000.99")
 
-    iex> Money.parse("USD 100")
-    Money.new(:USD, "100")
+iex> Money.parse("USD 100")
+Money.new(:USD, "100")
 
-    iex> Money.parse("USD 100,00", locale: "de")
-    Money.new(:USD, "100.00")
+iex> Money.parse("USD 100,00", locale: "de")
+Money.new(:USD, "100.00")
+```
 
 The canonical representation of a currency code is an `atom` that is a valid
 [ISO4217](http://www.currency-iso.org/en/home/tables/table-a1.html) currency code or a `t:String.t/0` representation of an [ISO 24165](https://www.iso.org/standard/80601.html) digital token identifier. The amount of a `%Money{}` is represented by a `Decimal`.
@@ -479,10 +493,12 @@ Float have well-known issues in computing due to issues of rounding and potentia
 
 Therefore an error is returned if an attempt is made to use `Money.new/2` with a float amount:
 
-    {:error,
-     {Money.InvalidAmountError,
-      "Float amounts are not supported in new/2 due to potential rounding " <>
-        "and precision issues.  If absolutely required, use Money.from_float/2"}}
+```elixir
+{:error,
+ {Money.InvalidAmountError,
+  "Float amounts are not supported in new/2 due to potential rounding " <>
+    "and precision issues.  If absolutely required, use Money.from_float/2"}}
+```
 
 If the use of `float`s is require then the function `Money.from_float/2` is provided with the same arguments as those for `Money.new/2`.  `Money.from_float/2` provides an addition check and will return an error if the precision (number of digits) of the provided float is more than 15 (the number of digits guaranteed to round-trip between a 64-bit float and a string).
 
@@ -517,10 +533,12 @@ iex> Enum.sort list, {:desc, Money}
 
 An optional sigil module is available to aid in creating %Money{} structs.  It needs to be imported before use:
 
-    import Money.Sigil
+```elixir
+import Money.Sigil
 
-    ~M[100]USD
-    #> Money.new(:USD, "100")
+~M[100]USD
+#> Money.new(:USD, "100")
+```
 
 ### Localised Money formatting
 
@@ -528,32 +546,34 @@ An optional sigil module is available to aid in creating %Money{} structs.  It n
 
 The main API for formatting `Money` is `Money.to_string/2`. Formatting options are passed to `Localize.Number.to_string/2`. See the [localize documentation](https://hexdocs.pm/localize) for more information.
 
-    iex> Money.to_string Money.new("thb", 11)
-    {:ok, "THB\u00A011.00"}
+```elixir
+iex> Money.to_string Money.new("thb", 11)
+{:ok, "THB\u00A011.00"}
 
-    iex> Money.to_string Money.new("USD", "234.467")
-    {:ok, "$234.47"}
+iex> Money.to_string Money.new("USD", "234.467")
+{:ok, "$234.47"}
 
-    # The locale "en" is "American English".  For
-    # UK English use the locale "en-GB".  Australian
-    # English is "en-AU" and so on.
-    iex> Money.to_string Money.new("USD", "234.467"), locale: "en"
-    {:ok, "$234.47"}
+# The locale "en" is "American English".  For
+# UK English use the locale "en-GB".  Australian
+# English is "en-AU" and so on.
+iex> Money.to_string Money.new("USD", "234.467"), locale: "en"
+{:ok, "$234.47"}
 
-    iex> Money.to_string Money.new("USD", "234.467"), format: :long
-    {:ok, "234.47 US dollars"}
+iex> Money.to_string Money.new("USD", "234.467"), format: :long
+{:ok, "234.47 US dollars"}
 
-    iex> Money.to_string Money.new("USD", "234.467"), locale: "fr"
-    {:ok, "234,47 $US"}
+iex> Money.to_string Money.new("USD", "234.467"), locale: "fr"
+{:ok, "234,47 $US"}
 
-    iex> Money.to_string Money.new("USD", "234.467"), locale: "de"
-    {:ok, "234,47 $"}
+iex> Money.to_string Money.new("USD", "234.467"), locale: "de"
+{:ok, "234,47 $"}
 
-    iex> Money.to_string Money.new("EUR", "234.467"), locale: "de"
-    {:ok, "234,47 €"}
+iex> Money.to_string Money.new("EUR", "234.467"), locale: "de"
+{:ok, "234,47 €"}
 
-    iex> Money.to_string Money.new("EUR", "234.467"), locale: "fr"
-    {:ok, "234,47 €"}
+iex> Money.to_string Money.new("EUR", "234.467"), locale: "fr"
+{:ok, "234,47 €"}
+```
 
 **Note that the output is influenced by the locale in effect.** By default the locale used is that returned by `Localize.get_locale/0`. Its default value is `:en`. Additional locales can be configured via the `localize` application configuration. The formatting options are defined in `Localize.Number.to_string/2`.
 
@@ -561,62 +581,68 @@ The main API for formatting `Money` is `Money.to_string/2`. Formatting options a
 
 Some basic math functions are available to operate on `Money` structs.
 
-    iex> m1 = Money.new(:USD, 100)
-    Money.new(:USD, "100")
+```elixir
+iex> m1 = Money.new(:USD, 100)
+Money.new(:USD, "100")
 
-    iex> m2 = Money.new(:USD, 200)
-    Money.new(:USD, "200")
+iex> m2 = Money.new(:USD, 200)
+Money.new(:USD, "200")
 
-    iex> Money.add(m1, m2)
-    {:ok, Money.new(:USD, "300")}
+iex> Money.add(m1, m2)
+{:ok, Money.new(:USD, "300")}
 
-    iex> Money.add!(m1, m2)
-    Money.new(:USD, "300")
+iex> Money.add!(m1, m2)
+Money.new(:USD, "300")
 
-    iex> m3 = Money.new(:AUD, 300)
-    Money.new(:AUD, "300")
+iex> m3 = Money.new(:AUD, 300)
+Money.new(:AUD, "300")
 
-    iex> Money.add Money.new(:USD, 200), Money.new(:AUD, 100)
-    {:error,
-      {ArgumentError,
-        "Cannot add monies with different currencies. Received :USD and :AUD."}}
+iex> Money.add Money.new(:USD, 200), Money.new(:AUD, 100)
+{:error,
+  {ArgumentError,
+    "Cannot add monies with different currencies. Received :USD and :AUD."}}
 
-    # Split a %Money{} returning the a dividend and a remainder. All
-    # operations respect the number of fractional digits defined for a currency
-    iex> m1 = Money.new(:USD, 100)
-    Money.new(:USD, "100")
+# Split a %Money{} returning the a dividend and a remainder. All
+# operations respect the number of fractional digits defined for a currency
+iex> m1 = Money.new(:USD, 100)
+Money.new(:USD, "100")
 
-    iex> Money.split(m1, 3)
-    {Money.new(:USD, "33.33"), Money.new(:USD, "0.01")}
+iex> Money.split(m1, 3)
+{Money.new(:USD, "33.33"), Money.new(:USD, "0.01")}
 
-    # Rounding applies the currency definitions of CLDR as implemented in
-    # the hex package [localize](https://hex.pm/packages/localize)
-    iex> Money.round Money.new(:USD, "100.678")
-    Money.new(:USD, "100.68")
+# Rounding applies the currency definitions of CLDR as implemented in
+# the hex package [localize](https://hex.pm/packages/localize)
+iex> Money.round Money.new(:USD, "100.678")
+Money.new(:USD, "100.68")
 
-    iex> Money.round Money.new(:JPY, "100.678")
-    Money.new(:JPY, "101")
+iex> Money.round Money.new(:JPY, "100.678")
+Money.new(:JPY, "101")
+```
 
 ### Currency Conversion
 
 A `%Money{}` struct can be converted to another currency using `Money.to_currency/3` or `Money.to_currency!/3`.  For example:
 
-    iex> Money.to_currency Money.new(:USD, 100), :AUD
-    {:ok, Money.new(:AUD, "152.9300")}
+```elixir
+iex> Money.to_currency Money.new(:USD, 100), :AUD
+{:ok, Money.new(:AUD, "152.9300")}
 
-    iex> Money.to_currency Money.new(:USD, 100), :AUD, Money.ExchangeRates.historic_rates(~D[2017-01-01])
-    {:ok, Money.new(:AUD, "138.6200")}
+iex> Money.to_currency Money.new(:USD, 100), :AUD, Money.ExchangeRates.historic_rates(~D[2017-01-01])
+{:ok, Money.new(:AUD, "138.6200")}
 
-    iex> Money.to_currency Money.new(:USD, 100) , :AUDD, %{USD: Decimal.new(1), AUD: Decimal.new("0.7345")}
-    {:error, {Money.UnknownCurrencyError, "The currency :AUDD is not known."}}
+iex> Money.to_currency Money.new(:USD, 100) , :AUDD, %{USD: Decimal.new(1), AUD: Decimal.new("0.7345")}
+{:error, {Money.UnknownCurrencyError, "The currency :AUDD is not known."}}
 
-    iex> Money.to_currency! Money.new(:USD, 100), :XXX
-    ** (Money.ExchangeRateError) No exchange rate is available for currency :XXX
+iex> Money.to_currency! Money.new(:USD, 100), :XXX
+** (Money.ExchangeRateError) No exchange rate is available for currency :XXX
+```
 
 A user-defined map of exchange rates can also be supplied:
 
-    iex> Money.to_currency Money.new(:USD, 100), :AUD, %{USD: Decimal.new("1.0"), AUD: Decimal.new("1.3")}
-    {:ok, Money.new(:AUD, "130")}
+```elixir
+iex> Money.to_currency Money.new(:USD, 100), :AUD, %{USD: Decimal.new("1.0"), AUD: Decimal.new("1.3")}
+{:ok, Money.new(:AUD, "130")}
+```
 
 ### Historic Conversion Rates
 
@@ -655,143 +681,145 @@ The primary functions supporting subscriptions are:
 
 ### Examples
 
-    # Create the current plan
-    iex> current_plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month, 1)
-    %Money.Subscription.Plan{
-      price: Money.new(:USD, "10"),
-      interval: :month,
-      interval_count: 1
-    }
+```elixir
+# Create the current plan
+iex> current_plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month, 1)
+%Money.Subscription.Plan{
+  price: Money.new(:USD, "10"),
+  interval: :month,
+  interval_count: 1
+}
 
-    # How many days in a billing period?
-    iex> Money.Subscription.plan_days current_plan, ~D[2018-03-01]
-    31
+# How many days in a billing period?
+iex> Money.Subscription.plan_days current_plan, ~D[2018-03-01]
+31
 
-    iex> Money.Subscription.plan_days current_plan, ~D[2018-02-01]
-    28
+iex> Money.Subscription.plan_days current_plan, ~D[2018-02-01]
+28
 
-    # How many days remaining in the current billing period
-    iex> Money.Subscription.days_remaining current_plan, ~D[2018-03-01], ~D[2018-03-10]
-    22
+# How many days remaining in the current billing period
+iex> Money.Subscription.days_remaining current_plan, ~D[2018-03-01], ~D[2018-03-10]
+22
 
-    # When is the next billing date
-    iex> Money.Subscription.next_interval_starts current_plan, ~D[2018-03-01]
-    ~D[2018-04-01]
+# When is the next billing date
+iex> Money.Subscription.next_interval_starts current_plan, ~D[2018-03-01]
+~D[2018-04-01]
 
-    # Create a new plan
-    iex> new_plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month, 3)
-    %Money.Subscription.Plan{
-      price: Money.new(:USD, "10"),
-      interval: :month,
-      interval_count: 3
-    }
+# Create a new plan
+iex> new_plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month, 3)
+%Money.Subscription.Plan{
+  price: Money.new(:USD, "10"),
+  interval: :month,
+  interval_count: 3
+}
 
-    # Change plans at the end of the current billing period
-    iex> Money.Subscription.change_plan! current_plan, new_plan, current_interval_started: ~D[2018-03-01]
-    %Money.Subscription.Change{
-      first_billing_amount: Money.new(:USD, "10"),
-      first_interval_starts: ~D[2018-04-01],
-      next_interval_starts: ~D[2018-07-01],
+# Change plans at the end of the current billing period
+iex> Money.Subscription.change_plan! current_plan, new_plan, current_interval_started: ~D[2018-03-01]
+%Money.Subscription.Change{
+  first_billing_amount: Money.new(:USD, "10"),
+  first_interval_starts: ~D[2018-04-01],
+  next_interval_starts: ~D[2018-07-01],
+  credit_amount_applied: Money.new(:USD, "0"),
+  credit_amount: Money.new(:USD, "0"),
+  credit_days_applied: 0,
+  credit_period_ends: nil,
+  carry_forward: Money.new(:USD, "0")
+}
+
+# Change plans in the middle of the current plan period
+# and credit the balance of the current plan to the new plan
+iex> Money.Subscription.change_plan! current_plan, new_plan, current_interval_started: ~D[2018-03-01], effective: ~D[2018-03-15]
+%Money.Subscription.Change{
+  first_billing_amount: Money.new(:USD, "4.51"),
+  first_interval_starts: ~D[2018-03-15],
+  next_interval_starts: ~D[2018-06-15],
+  credit_amount_applied: Money.new(:USD, "5.49"),
+  credit_amount: Money.new(:USD, "5.49"),
+  credit_days_applied: 0,
+  credit_period_ends: nil,
+  carry_forward: Money.new(:USD, "0")
+}
+
+# Change plans in the middle of the current plan period
+# but instead of a monetary credit, apply the credit as
+# extra days on the new plan in the first billing period
+iex> Money.Subscription.change_plan! current_plan, new_plan, current_interval_started: ~D[2018-03-01], effective: ~D[2018-03-15], prorate: :period
+%Money.Subscription.Change{
+  first_billing_amount: Money.new(:USD, "10"),
+  first_interval_starts: ~D[2018-03-15],
+  next_interval_starts: ~D[2018-08-05],
+  credit_amount_applied: Money.new(:USD, "0"),
+  credit_amount: Money.new(:USD, "5.49"),
+  credit_days_applied: 51,
+  credit_period_ends: ~D[2018-05-04],
+  carry_forward: Money.new(:USD, "0")
+}
+
+# Create a subscription
+iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 200), :month, 3)
+iex> subscription = Money.Subscription.new! plan, ~D[2018-01-01]
+%Money.Subscription{
+  id: nil,
+  plans: [
+    {%Money.Subscription.Change{
+      first_billing_amount: Money.new(:USD, "200"),
+      first_interval_starts: ~D[2018-01-01],
+      next_interval_starts: ~D[2018-04-01],
       credit_amount_applied: Money.new(:USD, "0"),
       credit_amount: Money.new(:USD, "0"),
       credit_days_applied: 0,
       credit_period_ends: nil,
       carry_forward: Money.new(:USD, "0")
-    }
+    },
+    %Money.Subscription.Plan{
+      price: Money.new(:USD, "200"),
+      interval: :month,
+      interval_count: 3
+    }}
+  ],
+  created_at: ~U[2025-08-30 04:20:22.018760Z]
+}
 
-    # Change plans in the middle of the current plan period
-    # and credit the balance of the current plan to the new plan
-    iex> Money.Subscription.change_plan! current_plan, new_plan, current_interval_started: ~D[2018-03-01], effective: ~D[2018-03-15]
-    %Money.Subscription.Change{
-      first_billing_amount: Money.new(:USD, "4.51"),
-      first_interval_starts: ~D[2018-03-15],
-      next_interval_starts: ~D[2018-06-15],
-      credit_amount_applied: Money.new(:USD, "5.49"),
-      credit_amount: Money.new(:USD, "5.49"),
+# Change a subscription's plan
+iex> new_plan = Money.Subscription.Plan.new!(Money.new(:USD, 150), :day, 30)
+iex> Money.Subscription.change_plan! subscription, new_plan
+%Money.Subscription{
+  id: nil,
+  plans: [
+    {%Money.Subscription.Change{
+      first_billing_amount: Money.new(:USD, "150"),
+      first_interval_starts: ~D[2025-10-01],
+      next_interval_starts: ~D[2025-10-31],
+      credit_amount_applied: Money.new(:USD, "0"),
+      credit_amount: Money.new(:USD, "0"),
       credit_days_applied: 0,
       credit_period_ends: nil,
       carry_forward: Money.new(:USD, "0")
-    }
-
-    # Change plans in the middle of the current plan period
-    # but instead of a monetary credit, apply the credit as
-    # extra days on the new plan in the first billing period
-    iex> Money.Subscription.change_plan! current_plan, new_plan, current_interval_started: ~D[2018-03-01], effective: ~D[2018-03-15], prorate: :period
-    %Money.Subscription.Change{
-      first_billing_amount: Money.new(:USD, "10"),
-      first_interval_starts: ~D[2018-03-15],
-      next_interval_starts: ~D[2018-08-05],
+    },
+    %Money.Subscription.Plan{
+      price: Money.new(:USD, "150"),
+      interval: :day,
+      interval_count: 30
+    }},
+    {%Money.Subscription.Change{
+      first_billing_amount: Money.new(:USD, "200"),
+      first_interval_starts: ~D[2018-01-01],
+      next_interval_starts: ~D[2018-04-01],
       credit_amount_applied: Money.new(:USD, "0"),
-      credit_amount: Money.new(:USD, "5.49"),
-      credit_days_applied: 51,
-      credit_period_ends: ~D[2018-05-04],
+      credit_amount: Money.new(:USD, "0"),
+      credit_days_applied: 0,
+      credit_period_ends: nil,
       carry_forward: Money.new(:USD, "0")
-    }
-
-    # Create a subscription
-    iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 200), :month, 3)
-    iex> subscription = Money.Subscription.new! plan, ~D[2018-01-01]
-    %Money.Subscription{
-      id: nil,
-      plans: [
-        {%Money.Subscription.Change{
-          first_billing_amount: Money.new(:USD, "200"),
-          first_interval_starts: ~D[2018-01-01],
-          next_interval_starts: ~D[2018-04-01],
-          credit_amount_applied: Money.new(:USD, "0"),
-          credit_amount: Money.new(:USD, "0"),
-          credit_days_applied: 0,
-          credit_period_ends: nil,
-          carry_forward: Money.new(:USD, "0")
-        },
-        %Money.Subscription.Plan{
-          price: Money.new(:USD, "200"),
-          interval: :month,
-          interval_count: 3
-        }}
-      ],
-      created_at: ~U[2025-08-30 04:20:22.018760Z]
-    }
-
-    # Change a subscription's plan
-    iex> new_plan = Money.Subscription.Plan.new!(Money.new(:USD, 150), :day, 30)
-    iex> Money.Subscription.change_plan! subscription, new_plan
-    %Money.Subscription{
-      id: nil,
-      plans: [
-        {%Money.Subscription.Change{
-          first_billing_amount: Money.new(:USD, "150"),
-          first_interval_starts: ~D[2025-10-01],
-          next_interval_starts: ~D[2025-10-31],
-          credit_amount_applied: Money.new(:USD, "0"),
-          credit_amount: Money.new(:USD, "0"),
-          credit_days_applied: 0,
-          credit_period_ends: nil,
-          carry_forward: Money.new(:USD, "0")
-        },
-        %Money.Subscription.Plan{
-          price: Money.new(:USD, "150"),
-          interval: :day,
-          interval_count: 30
-        }},
-        {%Money.Subscription.Change{
-          first_billing_amount: Money.new(:USD, "200"),
-          first_interval_starts: ~D[2018-01-01],
-          next_interval_starts: ~D[2018-04-01],
-          credit_amount_applied: Money.new(:USD, "0"),
-          credit_amount: Money.new(:USD, "0"),
-          credit_days_applied: 0,
-          credit_period_ends: nil,
-          carry_forward: Money.new(:USD, "0")
-        },
-        %Money.Subscription.Plan{
-          price: Money.new(:USD, "200"),
-          interval: :month,
-          interval_count: 3
-        }}
-      ],
-      created_at: ~U[2025-08-30 04:20:22.018760Z]
-    }
+    },
+    %Money.Subscription.Plan{
+      price: Money.new(:USD, "200"),
+      interval: :month,
+      interval_count: 3
+    }}
+  ],
+  created_at: ~U[2025-08-30 04:20:22.018760Z]
+}
+```
 
 ## Serializing to a database with Ecto
 

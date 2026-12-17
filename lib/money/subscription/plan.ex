@@ -88,10 +88,17 @@ defmodule Money.Subscription.Plan do
   end
 
   @doc """
-  Returns `{:ok, Money.Subscription.Plan.t}` or raises an
-  exception.
+  Returns a new subscription plan or raises an exception.
 
-  Takes the same arguments as `Money.Subscription.Plan.new/3`.
+  ### Arguments
+
+  * `price` is a `t:Money.t/0` charged for each interval.
+
+  * `interval` is the unit of the billing interval, one of `:day`,
+    `:week`, `:month` or `:year`.
+
+  * `interval_count` is the positive integer number of `interval`s in
+    each billing period. The default is `1`.
 
   ### Returns
 

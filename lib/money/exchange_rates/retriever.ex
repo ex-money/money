@@ -94,20 +94,28 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @doc """
-  Forces retrieval of the latest exchange rates
+  Retrieves the latest exchange rates from the configured service now,
+  rather than waiting for the next scheduled retrieval, and stores them.
 
-  Sends a message to the exchange rate retrieval worker to request
-  current rates be retrieved and stored.
+  To read the stored rates without retrieving them, see
+  `Money.ExchangeRates.latest_rates/0`.
 
-  Returns:
+  ### Arguments
 
-  * `{:ok, rates}` if exchange rates request is successfully sent.
+  * `retriever` is the name or pid of a running retriever. The default
+    is `Money.ExchangeRates.Retriever`.
 
-  * `{:error, reason}` if the request cannot be sent.
+  ### Returns
 
-  This function does not return exchange rates, for that see
-  `Money.ExchangeRates.latest_rates/0` or
-  `Money.ExchangeRates.historic_rates/1`.
+  * `{:ok, rates}` with the rates retrieved, or
+
+  * `{:error, {exception, message}}` if the retriever is not running or
+    the rates cannot be retrieved.
+
+  ### Example
+
+      Money.ExchangeRates.Retriever.latest_rates()
+      #=> {:ok, %{AUD: Decimal.new("1.52"), EUR: Decimal.new("0.92"), USD: Decimal.new("1"), ...}}
 
   """
   @spec latest_rates(GenServer.server()) ::
@@ -117,26 +125,31 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @doc """
-  Forces retrieval of historic exchange rates for a single date
+  Retrieves historic exchange rates for a date or a range of dates from
+  the configured service with the default retriever, and stores them.
 
-  * `date` is a `t:Date.t/0` or any date-compatible map or struct (`t:Calendar.date/0`) or
-
-  * a `Date.Range.t` created by `Date.range/2` that specifies a
-    range of dates to retrieve
-
-  Returns:
-
-  * `{:ok, rates}` if exchange rates request is successfully sent.
-
-  * `{:error, reason}` if the request cannot be sent.
-
-  Sends a message to the exchange rate retrieval worker to request
-  historic rates for a specified date or range be retrieved and
-  stored.
-
-  This function does not return exchange rates, for that see
-  `Money.ExchangeRates.latest_rates/0` or
+  To read the stored rates without retrieving them, see
   `Money.ExchangeRates.historic_rates/1`.
+
+  ### Arguments
+
+  * `date_or_range` is a `t:Date.t/0` or any date-compatible map or
+    struct (`t:Calendar.date/0`), or a `t:Date.Range.t/0` created by
+    `Date.range/2`.
+
+  ### Returns
+
+  * `{:ok, rates}` with the rates retrieved, or
+
+  * `{:error, {exception, message}}` if the retriever is not running or
+    the rates cannot be retrieved.
+
+  * For a `t:Date.Range.t/0`, a list of those results, one per date.
+
+  ### Example
+
+      Money.ExchangeRates.Retriever.historic_rates(~D[2026-01-02])
+      #=> {:ok, %{AUD: Decimal.new("1.49"), EUR: Decimal.new("0.96"), USD: Decimal.new("1"), ...}}
 
   """
 
@@ -174,21 +187,30 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @doc """
-  Forces retrieval of historic exchange rates for a range of dates
+  Retrieves historic exchange rates for a range of dates, or for a date
+  with a named retriever, and stores them.
 
-  * `from` is a `t:Date.t/0` or any date-compatible map or struct (`t:Calendar.date/0`).
+  ### Arguments
 
-  * `to` is a `t:Date.t/0` or any date-compatible map or struct (`t:Calendar.date/0`).
+  * `from` and `to` are each a `t:Date.t/0` or any date-compatible map
+    or struct (`t:Calendar.date/0`) bounding the range of dates, or
 
-  Returns:
+  * `retriever` is the name or pid of a running retriever and the second
+    argument a date or a `t:Date.Range.t/0`, as for `historic_rates/1`.
 
-  * `{:ok, rates}` if exchange rates request is successfully sent.
+  ### Returns
 
-  * `{:error, reason}` if the request cannot be sent.
+  * `{:ok, rates}` with the rates retrieved for a single date, or
 
-  Sends a message to the exchange rate retrieval process for each
-  date in the range `from`..`to` to request historic rates be
-  retrieved.
+  * a list of those results, one per date in a range, or
+
+  * `{:error, {exception, message}}` if the retriever is not running or
+    the rates cannot be retrieved.
+
+  ### Example
+
+      Money.ExchangeRates.Retriever.historic_rates(~D[2026-01-02], ~D[2026-01-03])
+      #=> [{:ok, %{AUD: Decimal.new("1.49"), ...}}, {:ok, %{AUD: Decimal.new("1.50"), ...}}]
 
   """
   @spec historic_rates(Calendar.date(), Calendar.date()) ::
@@ -238,11 +260,25 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @doc """
-  Returns `true` if the latest exchange rates are available in the cache,
-  `false` otherwise.
+  Returns whether the latest exchange rates are available in the cache.
 
-  Returns `false` when the retriever is not running, even if the cache table
-  still exists.
+  ### Arguments
+
+  * `retriever` is the name or pid of a running retriever. The default
+    is `Money.ExchangeRates.Retriever`.
+
+  ### Returns
+
+  * `true` if the latest rates are cached, or
+
+  * `false` otherwise, including when the retriever is not running even
+    though the cache table still exists.
+
+  ### Example
+
+      Money.ExchangeRates.Retriever.latest_rates_available?()
+      #=> true
+
   """
   @spec latest_rates_available?(GenServer.server()) :: boolean
   def latest_rates_available?(retriever \\ __MODULE__) do
@@ -252,12 +288,22 @@ defmodule Money.ExchangeRates.Retriever do
   @doc """
   Returns the timestamp of the last successful exchange rate retrieval.
 
-  Returns:
+  ### Arguments
 
-  * `{:ok, datetime}` if rates have been retrieved at least once.
+  * `retriever` is the name or pid of a running retriever. The default
+    is `Money.ExchangeRates.Retriever`.
 
-  * `{:error, reason}` if the retriever is not running or no retrieval has
-    occurred yet.
+  ### Returns
+
+  * `{:ok, datetime}` if rates have been retrieved at least once, or
+
+  * `{:error, {exception, message}}` if the retriever is not running or
+    no retrieval has occurred yet.
+
+  ### Example
+
+      Money.ExchangeRates.Retriever.last_updated()
+      #=> {:ok, ~U[2026-12-16 09:00:00.000000Z]}
 
   """
   @spec last_updated(GenServer.server()) :: {:ok, DateTime.t()} | {:error, {module(), binary}}
@@ -266,8 +312,26 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @doc """
-  Updates the configuration for the Exchange Rate
-  Service
+  Updates the configuration of the exchange rate service.
+
+  ### Arguments
+
+  * `retriever` is the name or pid of a running retriever. The default
+    is `Money.ExchangeRates.Retriever`.
+
+  * `config` is the new `t:Money.ExchangeRates.Config.t/0`.
+
+  ### Returns
+
+  * the configuration now in effect, or
+
+  * `{:error, {exception, message}}` if the retriever is not running.
+
+  ### Example
+
+      config = %{Money.ExchangeRates.Retriever.config() | retrieve_every: 600_000}
+      Money.ExchangeRates.Retriever.reconfigure(config).retrieve_every
+      #=> 600000
 
   """
   @spec reconfigure(GenServer.name(), ExchangeRates.Config.t()) ::
@@ -277,8 +341,23 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @doc """
-  Returns the current configuration of the Exchange Rates
-  Retrieval service
+  Returns the current configuration of the exchange rate service.
+
+  ### Arguments
+
+  * `retriever` is the name or pid of a running retriever. The default
+    is `Money.ExchangeRates.Retriever`.
+
+  ### Returns
+
+  * the `t:Money.ExchangeRates.Config.t/0` in effect, or
+
+  * `{:error, {exception, message}}` if the retriever is not running.
+
+  ### Example
+
+      Money.ExchangeRates.Retriever.config().retrieve_every
+      #=> 300000
 
   """
   @spec config(GenServer.name()) ::

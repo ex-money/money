@@ -15,6 +15,22 @@ defmodule Money.Sigil do
   The lower case `~m` variant does not exist as interpolation and escape
   characters are not useful for Money sigils.
 
+  ### Arguments
+
+  * `amount` is the sigil's content, a string of digits with an optional
+    sign and decimal point.
+
+  * `currency` is the sigil's modifier, a currency code in upper or lower
+    case.
+
+  ### Returns
+
+  * a `t:Money.t/0`, or
+
+  * raises `Money.UnknownCurrencyError` if the currency is not known, or
+    `Decimal.Error` if the amount is not a number. A sigil is written in
+    source code, so an error surfaces where the literal is.
+
   ### Examples
 
       iex> import Money.Sigil

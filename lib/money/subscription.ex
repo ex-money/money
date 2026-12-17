@@ -156,6 +156,13 @@ defmodule Money.Subscription do
 
   * `{:error, {exception, message}}`
 
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01], id: :customer_1)
+      iex> subscription.id
+      :customer_1
+
   """
 
   # @doc since: "2.3.0"
@@ -227,6 +234,13 @@ defmodule Money.Subscription do
 
   * raises an exception
 
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> subscription = Money.Subscription.new!(plan, ~D[2026-01-01])
+      iex> Money.Subscription.current_plan_start_date(subscription)
+      ~D[2026-01-01]
+
   """
   @spec new!(plan :: Plan.t(), effective_date :: Date.t(), Keyword.t()) ::
           Subscription.t() | no_return()
@@ -256,10 +270,28 @@ defmodule Money.Subscription do
   * `subscription` is a `Money.Subscription.t` or any
     map that provides the field `:plans`
 
+  * `options` is a keyword list of options.
+
+  ### Options
+
+  * `:today` is a `Date.t` that represents today.
+    The default is `Date.utc_today/0`.
+
   ### Returns
 
-  * The `Money.Subscription.Plan.t` that is the plan currently in affect or
-    `nil`
+  * the `{change, plan}` tuple of the plan currently in effect, or
+
+  * `nil` if no plan has started yet.
+
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> {:ok, new_plan} = Money.Subscription.Plan.new(Money.new(:USD, 200), :month)
+      iex> subscription = Money.Subscription.change_plan!(subscription, new_plan, today: ~D[2026-02-15])
+      iex> {_change, plan} = Money.Subscription.current_plan(subscription, today: ~D[2026-02-15])
+      iex> plan.price
+      Money.new(:USD, "100")
 
   """
   # @doc since: "2.3.0"
@@ -313,6 +345,17 @@ defmodule Money.Subscription do
 
   * Either `true` or `false`
 
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> {:ok, new_plan} = Money.Subscription.Plan.new(Money.new(:USD, 200), :month)
+      iex> subscription = Money.Subscription.change_plan!(subscription, new_plan, today: ~D[2026-02-15])
+      iex> Money.Subscription.plan_pending?(subscription, today: ~D[2026-02-15])
+      true
+      iex> Money.Subscription.plan_pending?(subscription, today: ~D[2026-03-01])
+      false
+
   """
 
   # @doc since: "2.3.0"
@@ -352,6 +395,16 @@ defmodule Money.Subscription do
   that plan is deleted.  If there was no pending plan then
   the subscription is returned unchanged.
 
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> {:ok, new_plan} = Money.Subscription.Plan.new(Money.new(:USD, 200), :month)
+      iex> subscription = Money.Subscription.change_plan!(subscription, new_plan, today: ~D[2026-02-15])
+      iex> subscription = Money.Subscription.cancel_pending_plan(subscription, today: ~D[2026-02-15])
+      iex> Money.Subscription.plan_pending?(subscription, today: ~D[2026-02-15])
+      false
+
   """
   # @doc since: "2.3.0"
   @spec cancel_pending_plan(Subscription.t(), Keyword.t()) :: Subscription.t()
@@ -374,6 +427,13 @@ defmodule Money.Subscription do
   ### Returns
 
   * The start `Date.t` of the current plan
+
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> Money.Subscription.current_plan_start_date(subscription)
+      ~D[2026-01-01]
 
   """
   # @doc since: "2.3.0"
@@ -405,6 +465,13 @@ defmodule Money.Subscription do
   ### Returns
 
   * The `Date.t` that is the first date of the current interval
+
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-02-15])
+      ~D[2026-02-01]
 
   """
   # @doc since: "2.3.0"
@@ -472,8 +539,18 @@ defmodule Money.Subscription do
 
   ### Returns
 
-  * The `Money.Subscription.Plan.t` that is the most recent
-    plan - whether or not it is the currently active plan.
+  * the `{change, plan}` tuple of the most recent plan, whether or not
+    it is in effect yet.
+
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> {:ok, new_plan} = Money.Subscription.Plan.new(Money.new(:USD, 200), :month)
+      iex> subscription = Money.Subscription.change_plan!(subscription, new_plan, today: ~D[2026-02-15])
+      iex> {_change, plan} = Money.Subscription.latest_plan(subscription)
+      iex> plan.price
+      Money.new(:USD, "200")
 
   """
   # @doc since: "2.3.0"
@@ -657,7 +734,11 @@ defmodule Money.Subscription do
   ### Arguments
 
   * See `Money.Subscription.change_plan/3` for the description
-    of the arguments and options.
+    of the arguments.
+
+  ### Options
+
+  The options are those of `Money.Subscription.change_plan/3`.
 
   ### Returns
 
@@ -665,6 +746,16 @@ defmodule Money.Subscription do
     `t:Money.Subscription.t/0`, or
 
   * raises an exception on error.
+
+  ### Example
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
+      iex> {:ok, new_plan} = Money.Subscription.Plan.new(Money.new(:USD, 200), :month)
+      iex> subscription = Money.Subscription.change_plan!(subscription, new_plan, today: ~D[2026-02-15])
+      iex> {change, _plan} = Money.Subscription.latest_plan(subscription)
+      iex> change.first_interval_starts
+      ~D[2026-03-01]
 
   """
   # @doc since: "2.3.0"

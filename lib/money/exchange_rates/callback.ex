@@ -22,7 +22,25 @@ defmodule Money.ExchangeRates.Callback do
   @callback historic_rates_retrieved(%{}, Date.t()) :: :ok
 
   @doc """
-  Callback function invoked when the latest exchange rates are retrieved.
+  Invoked when the latest exchange rates are retrieved. This default
+  implementation does nothing.
+
+  ### Arguments
+
+  * `rates` is the map of currency codes to `t:Decimal.t/0` rates that
+    was retrieved.
+
+  * `retrieved_at` is the `t:DateTime.t/0` of the retrieval.
+
+  ### Returns
+
+  * `:ok`.
+
+  ### Example
+
+      iex> Money.ExchangeRates.Callback.latest_rates_retrieved(%{USD: Decimal.new(1)}, ~U[2026-01-01 00:00:00Z])
+      :ok
+
   """
   @spec latest_rates_retrieved(%{}, DateTime.t()) :: :ok
   def latest_rates_retrieved(_rates, _retrieved_at) do
@@ -30,7 +48,25 @@ defmodule Money.ExchangeRates.Callback do
   end
 
   @doc """
-  Callback function invoked when historic exchange rates are retrieved.
+  Invoked when historic exchange rates are retrieved. This default
+  implementation does nothing.
+
+  ### Arguments
+
+  * `rates` is the map of currency codes to `t:Decimal.t/0` rates that
+    was retrieved.
+
+  * `date` is the `t:Date.t/0` the rates are for.
+
+  ### Returns
+
+  * `:ok`.
+
+  ### Example
+
+      iex> Money.ExchangeRates.Callback.historic_rates_retrieved(%{USD: Decimal.new(1)}, ~D[2026-01-01])
+      :ok
+
   """
   @spec historic_rates_retrieved(%{}, Date.t()) :: :ok
   def historic_rates_retrieved(_rates, _date) do

@@ -264,6 +264,13 @@ defmodule Money.Currency do
 
   * A map of `%{currency_code => Localize.Currency.t()}`.
 
+  ### Example
+
+  With `:XBTC` defined as in `Money.Currency.new/2`:
+
+      Money.Currency.private_currencies()
+      #=> %{XBTC: %Localize.Currency{code: :XBTC, name: "Bitcoin", ...}}
+
   """
   @spec private_currencies() :: %{atom() => Localize.Currency.t()}
   def private_currencies do
@@ -276,6 +283,13 @@ defmodule Money.Currency do
   ### Returns
 
   * A list of atom currency codes.
+
+  ### Example
+
+  With `:XBTC` defined as in `Money.Currency.new/2`:
+
+      Money.Currency.private_currency_codes()
+      #=> [:XBTC]
 
   """
   @spec private_currency_codes() :: [atom()]

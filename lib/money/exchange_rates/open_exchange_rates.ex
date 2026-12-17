@@ -32,16 +32,27 @@ defmodule Money.ExchangeRates.OpenExchangeRates do
   @open_exchange_rate_url "https://openexchangerates.org/api"
 
   @doc """
-  Update the retriever configuration to include the requirements
-  for Open Exchange Rates. This function is invoked when the
-  exchange rate service starts up, just after the ets table
-  :exchange_rates is created.
+  Updates the retriever configuration with what Open Exchange Rates
+  needs. This function is invoked when the exchange rate service starts
+  up, just after the ETS table `:exchange_rates` is created.
 
-  * `default_config` is the configuration returned by `Money.ExchangeRates.default_config/0`
+  ### Arguments
 
-  Returns the configuration either unchanged or updated with
-  additional configuration specific to this exchange
-  rates retrieval module.
+  * `default_config` is the configuration returned by
+    `Money.ExchangeRates.default_config/0`.
+
+  ### Returns
+
+  * the configuration, with `:retriever_options` holding the service's
+    URL and the `:open_exchange_rates_app_id` from the application
+    environment.
+
+  ### Example
+
+      config = Money.ExchangeRates.OpenExchangeRates.init(Money.ExchangeRates.default_config())
+      config.retriever_options.url
+      #=> "https://openexchangerates.org/api"
+
   """
   @impl true
   def init(default_config) do
@@ -71,23 +82,31 @@ defmodule Money.ExchangeRates.OpenExchangeRates do
   end
 
   @doc """
-  Retrieves the latest exchange rates from Open Exchange Rates site.
-
-  * `config` is the retrieval configuration. When invoked from the
-    exchange rates service this will be the config returned from
-    `Money.ExchangeRates.config/0`
-
-  Returns:
-
-  * `{:ok, rates}` if the rates can be retrieved
-
-  * `{:ok, :not_modified}` if the rates are unchanged since the last retrieval
-
-  * `{:error, reason}` if rates cannot be retrieved
+  Retrieves the latest exchange rates from the Open Exchange Rates site.
 
   Typically this function is called by the exchange rates retrieval
   service although it can be called outside that context as
   required.
+
+  ### Arguments
+
+  * `config` is the retrieval configuration. When invoked from the
+    exchange rates service this will be the config returned from
+    `Money.ExchangeRates.config/0`.
+
+  ### Returns
+
+  * `{:ok, rates}` if the rates can be retrieved, or
+
+  * `{:ok, :not_modified}` if the rates are unchanged since the last
+    retrieval, or
+
+  * `{:error, reason}` if rates cannot be retrieved.
+
+  ### Example
+
+      Money.ExchangeRates.OpenExchangeRates.get_latest_rates(Money.ExchangeRates.config())
+      #=> {:ok, %{AUD: Decimal.new("1.52"), EUR: Decimal.new("0.92"), USD: Decimal.new("1"), ...}}
 
   """
   @impl true
@@ -111,25 +130,36 @@ defmodule Money.ExchangeRates.OpenExchangeRates do
   end
 
   @doc """
-  Retrieves the historic exchange rates from Open Exchange Rates site.
-
-  * `date` is a `t:Date.t/0` or any date-compatible map or struct (`t:Calendar.date/0`).
-
-  * `config` is the retrieval configuration. When invoked from the
-    exchange rates service this will be the config returned from
-    `Money.ExchangeRates.config/0`
-
-  Returns:
-
-  * `{:ok, rates}` if the rates can be retrieved
-
-  * `{:ok, :not_modified}` if the rates are unchanged since the last retrieval
-
-  * `{:error, reason}` if rates cannot be retrieved
+  Retrieves the historic exchange rates for a date from the Open
+  Exchange Rates site.
 
   Typically this function is called by the exchange rates retrieval
   service although it can be called outside that context as
   required.
+
+  ### Arguments
+
+  * `date` is a `t:Date.t/0` or any date-compatible map or struct
+    (`t:Calendar.date/0`).
+
+  * `config` is the retrieval configuration. When invoked from the
+    exchange rates service this will be the config returned from
+    `Money.ExchangeRates.config/0`.
+
+  ### Returns
+
+  * `{:ok, rates}` if the rates can be retrieved, or
+
+  * `{:ok, :not_modified}` if the rates are unchanged since the last
+    retrieval, or
+
+  * `{:error, reason}` if rates cannot be retrieved.
+
+  ### Example
+
+      Money.ExchangeRates.OpenExchangeRates.get_historic_rates(~D[2026-01-02], Money.ExchangeRates.config())
+      #=> {:ok, %{AUD: Decimal.new("1.49"), EUR: Decimal.new("0.96"), USD: Decimal.new("1"), ...}}
+
   """
   @impl true
   def get_historic_rates(date, config) do

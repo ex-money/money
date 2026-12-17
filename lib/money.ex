@@ -346,6 +346,10 @@ defmodule Money do
 
   * `options` is a keyword list of options. See `Money.new/3`.
 
+  ### Options
+
+  The options are those of `Money.new/3`.
+
   ### Returns
 
   * a `t:Money.t/0`, or
@@ -416,6 +420,10 @@ defmodule Money do
 
   * `options` is a keyword list of options passed
     to `Money.new/3`. The default is `[]`.
+
+  ### Options
+
+  The options are those of `Money.new/3`.
 
   ### Returns
 
@@ -507,6 +515,10 @@ defmodule Money do
   * `options` is a keyword list of options passed
     to `Money.new/3`. The default is `[]`.
 
+  ### Options
+
+  The options are those of `Money.new/3`.
+
   ### Returns
 
   * a `t:Money.t/0`, or
@@ -546,12 +558,21 @@ defmodule Money do
     options are used when calling `Money.to_string/2`.
     The default is `[]`.
 
+  ### Options
+
+  The options are those of `Money.to_string/2`.
+
   ### Returns
 
   * a `t:Money.t/0` with the given format options applied, or
 
   * `{:error, {exception, message}}` if `money` is not a money or
     `options` is not a list.
+
+  ### Example
+
+      iex> Money.put_format_options(Money.new(:USD, 100), currency_symbol: :iso)
+      Money.new(:USD, "100", currency_symbol: :iso)
 
   """
 
@@ -2322,7 +2343,25 @@ defmodule Money do
   end
 
   @doc """
-  Sum a list of monies with the default exchange rates. See `sum/2`.
+  Sums a list of monies, converting any in another currency with the
+  latest exchange rates. See `sum/2`.
+
+  ### Arguments
+
+  * `money_list` is a non-empty list of `t:Money.t/0`.
+
+  ### Returns
+
+  * `{:ok, money}` in the currency of the first money, or
+
+  * `{:error, {exception, message}}` if the list is empty, holds a value
+    that is not a money, or needs exchange rates that are not available.
+
+  ### Example
+
+      iex> Money.sum([Money.new(:USD, 100), Money.new(:USD, 50)])
+      {:ok, Money.new(:USD, "150")}
+
   """
   @doc since: "5.3.0"
   @spec sum([t(), ...]) :: {:ok, t()} | {:error, {module(), String.t()}}
@@ -2379,7 +2418,25 @@ defmodule Money do
   end
 
   @doc """
-  Sum a list of monies with the default exchange rates. See `sum!/2`.
+  Sums a list of monies, converting any in another currency with the
+  latest exchange rates, or raises an exception. See `sum!/2`.
+
+  ### Arguments
+
+  * `money_list` is a non-empty list of `t:Money.t/0`.
+
+  ### Returns
+
+  * a `t:Money.t/0` in the currency of the first money, or
+
+  * raises an exception if the list is empty, holds a value that is not
+    a money, or needs exchange rates that are not available.
+
+  ### Example
+
+      iex> Money.sum!([Money.new(:USD, 100), Money.new(:USD, 50)])
+      Money.new(:USD, "150")
+
   """
   @doc since: "5.3.0"
   @spec sum!([t(), ...]) :: t() | no_return()
@@ -2722,15 +2779,15 @@ defmodule Money do
 
   ### Arguments
 
-    * `amount` is any `t:Money.t/0`.
+  * `amount` is any `t:Money.t/0`.
 
-    * `portions` may be a non-empty list of `t:Money.t/0` in one currency,
-      a non-empty list of numbers, or a positive integer number of equal
-      portions into which the `money` is spread. The portions must not
-      sum to zero.
+  * `portions` may be a non-empty list of `t:Money.t/0` in one currency,
+    a non-empty list of numbers, or a positive integer number of equal
+    portions into which the `money` is spread. The portions must not
+    sum to zero.
 
-    * `options` is a keyword list of options, which will be applied to
-      `Money.round/2`.
+  * `options` is a keyword list of options, which will be applied to
+    `Money.round/2`.
 
   Returns a list of `t:Money.t/0` that is the same length (or value of the integer),
   with the amount spread as evenly as the currency's smallest unit allows.
@@ -2756,6 +2813,10 @@ defmodule Money do
   read as decimals: a float as its shortest decimal form, so `0.1` is one
   tenth. A digital token is not rounded: its shares are the quotients to 34
   significant digits, and the first share takes what is left.
+
+  ### Options
+
+  The options are those of `Money.round/2`.
 
   ### Returns
 
@@ -3225,6 +3286,14 @@ defmodule Money do
 
   * `{:error, {exception, reason}}`
 
+  ### Example
+
+  `localize/2` converts with the latest exchange rates. Where they are
+  1 for USD and 0.92 for EUR:
+
+      Money.localize(Money.new(:USD, 100), locale: "de")
+      #=> {:ok, Money.new(:EUR, "92.00")}
+
   """
   @doc since: "5.12.0"
 
@@ -3559,6 +3628,10 @@ defmodule Money do
   decimal amount in a standard way that may aid in
   native comparison of `t:Money.t/0` items.
 
+  ### Arguments
+
+  * `money` is any `t:Money.t/0`.
+
   ### Returns
 
   * a `t:Money.t/0` with a normalized amount, or
@@ -3615,6 +3688,10 @@ defmodule Money do
   * `money` is any `t:Money.t/0` struct returned by `Money.Currency.new/2`.
 
   * `options` is a keyword list of options passed to `Money.round/2`.
+
+  ### Options
+
+  The options are those of `Money.round/2`.
 
   ### Notes
 
@@ -3811,6 +3888,10 @@ defmodule Money do
 
   * `options` is a keyword list of options passed
     to `Money.new/3`. The default is `[]`.
+
+  ### Options
+
+  The options are those of `Money.new/3`.
 
   ### Returns
 
@@ -4330,7 +4411,16 @@ defmodule Money do
   end
 
   @doc """
-  Returns the default rounding mode.
+  Returns the default rounding mode, which is banker's rounding.
+
+  ### Returns
+
+  * `:half_even`.
+
+  ### Example
+
+      iex> Money.default_rounding_mode()
+      :half_even
 
   """
   @doc since: "5.18.1"

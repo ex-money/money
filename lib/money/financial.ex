@@ -10,6 +10,8 @@ defmodule Money.Financial do
   Calculates the future value for a present value, an interest rate
   and a number of periods.
 
+  ### Arguments
+
   * `present_value` is a %Money{} representation of the present value
 
   * `interest_rate` is a float representation of an interest rate.  For
@@ -51,6 +53,8 @@ defmodule Money.Financial do
   @doc """
   Calculates the future value for a list of cash flows and an interest rate.
 
+  ### Arguments
+
   * `flows` is a list of tuples representing a cash flow.  Each flow is
   represented as a tuple of the form `{period, %Money{}}`
 
@@ -85,6 +89,8 @@ defmodule Money.Financial do
   @doc """
   Calculates the present value for future value, an interest rate
   and a number of periods
+
+  ### Arguments
 
   * `future_value` is a %Money{} representation of the future value
 
@@ -121,6 +127,8 @@ defmodule Money.Financial do
 
   @doc """
   Calculates the present value for a list of cash flows and an interest rate.
+
+  ### Arguments
 
   * `flows` is a list of tuples representing a cash flow.  Each flow is
   represented as a tuple of the form `{period, %Money{}}`
@@ -171,6 +179,8 @@ defmodule Money.Financial do
   Calculates the net present value of an initial investment, a list of
   cash flows and an interest rate.
 
+  ### Arguments
+
   * `flows` is a list of tuples representing a cash flow.  Each flow is
   represented as a tuple of the form `{period, %Money{}}`
 
@@ -214,6 +224,8 @@ defmodule Money.Financial do
   Calculates the net present value of an initial investment, a recurring
   payment, an interest rate and a number of periods
 
+  ### Arguments
+
   * `investment` is a %Money{} struct representing the initial investment
 
   * `future_value` is a %Money{} representation of the future value
@@ -248,7 +260,7 @@ defmodule Money.Financial do
   end
 
   @doc """
-  Calculates the interal rate of return for a given list of cash flows.
+  Calculates the internal rate of return for a given list of cash flows.
 
   ### Arguments
 
@@ -258,6 +270,17 @@ defmodule Money.Financial do
   ### Returns
 
   * the internal rate of return as a `float`.
+
+  ### Example
+
+      iex> flows = [
+      ...>   {0, Money.new(:USD, -1000)},
+      ...>   {1, Money.new(:USD, 500)},
+      ...>   {2, Money.new(:USD, 400)},
+      ...>   {3, Money.new(:USD, 300)}
+      ...> ]
+      iex> Money.Financial.internal_rate_of_return(flows)
+      0.10651681242940648
 
   """
   @spec internal_rate_of_return(list({integer, Money.t()})) :: float()

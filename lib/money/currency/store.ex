@@ -23,7 +23,31 @@ defmodule Money.Currency.Store do
   # ── Client API ────────────────────────────────────────────────
 
   @doc """
-  Starts the custom currency store.
+  Starts the custom currency store, registered under this module's name.
+
+  The Money application starts the store under its own supervisor, so
+  this is called directly only by a host that supervises it.
+
+  ### Arguments
+
+  * `options` is a keyword list of options.
+
+  ### Options
+
+  No options are used. The argument is accepted for `GenServer`
+  compatibility.
+
+  ### Returns
+
+  * `{:ok, pid}` once the store has started and registered the
+    currencies in the `:custom_currencies` configuration, or
+
+  * `{:error, {:already_started, pid}}` if the store is already running.
+
+  ### Example
+
+      Money.Currency.Store.start_link()
+      #=> {:ok, #PID<0.250.0>}
 
   """
   @spec start_link(Keyword.t()) :: GenServer.on_start()
@@ -39,6 +63,13 @@ defmodule Money.Currency.Store do
   * A map of custom currencies. Returns an empty map if no custom
     currencies have been defined.
 
+  ### Example
+
+  With `:XBTC` defined as in `Money.Currency.new/2`:
+
+      Money.Currency.Store.all()
+      #=> %{XBTC: %Localize.Currency{code: :XBTC, name: "Bitcoin", ...}}
+
   """
   @spec all() :: %{atom() => Localize.Currency.t()}
   def all do
@@ -51,6 +82,13 @@ defmodule Money.Currency.Store do
   ### Returns
 
   * A list of atom currency codes.
+
+  ### Example
+
+  With `:XBTC` defined as in `Money.Currency.new/2`:
+
+      Money.Currency.Store.codes()
+      #=> [:XBTC]
 
   """
   @spec codes() :: [atom()]
@@ -72,6 +110,14 @@ defmodule Money.Currency.Store do
   * `{:error, Money.CurrencyNotSavedError.t()}` if the store
     is not running.
 
+  ### Example
+
+  `Money.Currency.new/2` builds the currency and stores it:
+
+      currency = %Localize.Currency{code: :XBTC, name: "Bitcoin", digits: 8}
+      Money.Currency.Store.put(currency)
+      #=> {:ok, %Localize.Currency{code: :XBTC, name: "Bitcoin", ...}}
+
   """
   @spec put(Localize.Currency.t()) ::
           {:ok, Localize.Currency.t()} | {:error, Exception.t()}
@@ -92,6 +138,13 @@ defmodule Money.Currency.Store do
   ### Returns
 
   * A `t:Localize.Currency.t/0` struct or `nil`.
+
+  ### Example
+
+  With `:XBTC` defined as in `Money.Currency.new/2`:
+
+      Money.Currency.Store.get(:XBTC)
+      #=> %Localize.Currency{code: :XBTC, name: "Bitcoin", ...}
 
   """
   @spec get(atom()) :: Localize.Currency.t() | nil
