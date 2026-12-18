@@ -56,6 +56,22 @@ defmodule Money.ExchangeRates.RetrieverTest do
     def historic_rates_period(datetime, _config), do: {datetime, datetime}
   end
 
+  # A `Money.ExchangeRates` implementation whose `historic_rates_period/2`
+  # returns the moment itself rather than a `{start, finish}` period.
+  defmodule MalformedPeriodMock do
+    @moduledoc false
+    @behaviour Money.ExchangeRates
+
+    @impl true
+    def get_latest_rates(_config), do: {:ok, %{USD: Decimal.new(1)}}
+
+    @impl true
+    def get_historic_rates(_period, _config), do: {:ok, %{USD: Decimal.new(1)}}
+
+    @impl true
+    def historic_rates_period(datetime, _config), do: datetime
+  end
+
   setup do
     Application.put_env(:ex_money, :exchange_rates_http_client, Money.ExchangeRatesHttpMock)
     start_supervised!(Retriever)
@@ -317,6 +333,32 @@ defmodule Money.ExchangeRates.RetrieverTest do
                []
     end
 
+    test "returns an error for a period ending after year 9999", %{name: name, pid: pid} do
+      assert Retriever.historic_rates(name, ~U[9999-12-31 23:30:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "10000-01-01 00:00:00Z is outside the range of a UTC DateTime"}}
+
+      assert Process.alive?(pid)
+    end
+
+    test "returns an error for a moment after year 9999 in UTC", %{name: name, pid: pid} do
+      new_york = %DateTime{
+        ~U[9999-12-31 23:30:00Z]
+        | time_zone: "America/New_York",
+          zone_abbr: "EST",
+          utc_offset: -18_000
+      }
+
+      assert Retriever.historic_rates(name, new_york) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "9999-12-31 23:30:00-05:00 EST America/New_York " <>
+                   "is outside the range of a UTC DateTime"}}
+
+      assert Process.alive?(pid)
+    end
+
     test "a range returns an error when the service is not running", %{name: name} do
       stop_supervised!(name)
 
@@ -345,6 +387,22 @@ defmodule Money.ExchangeRates.RetrieverTest do
     test "returns an error rather than looping for a range", %{name: name} do
       assert {:error, {Money.ExchangeRateError, _message}} =
                Retriever.historic_rates(name, ~U[2017-01-01 10:00:00Z], ~U[2017-01-01 12:00:00Z])
+    end
+  end
+
+  describe "an API module whose periods are not {start, finish} tuples" do
+    test "returns an error and keeps the retriever running" do
+      config = %{Money.ExchangeRates.default_config() | api_module: MalformedPeriodMock}
+      {name, pid} = start_named(config)
+
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "Money.ExchangeRates.RetrieverTest.MalformedPeriodMock.historic_rates_period/2 " <>
+                   "returned ~U[2017-01-01 10:42:00.000000Z], " <>
+                   "not a {start, finish} tuple of DateTimes"}}
+
+      assert Process.alive?(pid)
     end
   end
 

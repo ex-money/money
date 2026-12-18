@@ -461,28 +461,15 @@ defmodule Money.ExchangeRates.Retriever do
   @impl true
   def handle_call({:historic_rates, %DateTime{} = datetime}, _from, state) do
     reply =
-      if historic_rates_by_period?(state.config) do
-        with {:ok, {start, _finish}} <- historic_rates_period(datetime, state.config) do
-          retrieve_historic_rates(start, state)
-        end
-      else
-        with {:ok, date} <- date_from_map(datetime), do: retrieve_historic_rates(date, state)
+      with {:ok, [period]} <- historic_rates_periods(datetime, datetime, state.config) do
+        retrieve_historic_rates(period, state)
       end
 
     {:reply, reply, state}
   end
 
   def handle_call({:historic_rates_periods, from, to}, _from, state) do
-    reply =
-      if historic_rates_by_period?(state.config) do
-        historic_rates_periods(from, to, state.config, [])
-      else
-        with {:ok, from} <- date_from_map(from), {:ok, to} <- date_from_map(to) do
-          {:ok, Date.range(from, to)}
-        end
-      end
-
-    {:reply, reply, state}
+    {:reply, historic_rates_periods(from, to, state.config), state}
   end
 
   def handle_call({:historic_rates, date}, _from, state) do
@@ -612,25 +599,67 @@ defmodule Money.ExchangeRates.Retriever do
     end
   end
 
-  # A service without the callback has rates by date, so a `DateTime` is
-  # taken by its date, as any other date-compatible map is.
-  defp historic_rates_by_period?(%{api_module: api_module}) do
-    Code.ensure_loaded?(api_module) and
-      function_exported?(api_module, :historic_rates_period, 2)
+  # The periods from the one containing `from` to the one containing `to`,
+  # each given by the start its rates are cached under; a `DateTime` alone
+  # is the range from it to itself. A service without the callback has rates
+  # by date, so its periods are dates, as for any date-compatible map.
+  defp historic_rates_periods(from, to, %{api_module: api_module} = config) do
+    if Code.ensure_loaded?(api_module) and
+         function_exported?(api_module, :historic_rates_period, 2) do
+      period_starts(from, to, config, [])
+    else
+      historic_rates_dates(from, to)
+    end
+  end
+
+  defp historic_rates_dates(from, to) do
+    with {:ok, from} <- date_from_map(from),
+         {:ok, to} <- date_from_map(to) do
+      {:ok, Enum.to_list(Date.range(from, to))}
+    end
+  end
+
+  defp period_starts(datetime, to, config, starts) do
+    period_starts(DateTime.compare(datetime, to), datetime, to, config, starts)
+  end
+
+  defp period_starts(:gt, _datetime, _to, _config, starts) do
+    {:ok, Enum.reverse(starts)}
+  end
+
+  defp period_starts(_order, datetime, to, config, starts) do
+    with {:ok, {start, finish}} <- historic_rates_period(datetime, config) do
+      period_starts(finish, to, config, [start | starts])
+    end
   end
 
   # Rates for a `DateTime` are cached under the start of the period the API
   # module puts it in. All moments are taken to UTC with microsecond
   # precision, so equal instants always share one cache key.
   defp historic_rates_period(datetime, %{api_module: api_module} = config) do
-    datetime = utc(datetime)
+    with {:ok, datetime} <- utc(datetime),
+         {:ok, {start, finish}} <- call_historic_rates_period(datetime, config),
+         {:ok, start} <- utc(start),
+         {:ok, finish} <- utc(finish) do
+      period_containing(datetime, start, finish, api_module)
+    end
+  end
 
+  # The callback returns a bare `{start, finish}`, so anything else it
+  # returns is an error rather than a crash of the retriever.
+  defp call_historic_rates_period(datetime, %{api_module: api_module} = config) do
     case call_api_module(config, :historic_rates_period, [datetime, config]) do
       {%DateTime{} = start, %DateTime{} = finish} ->
-        period_containing(datetime, utc(start), utc(finish), api_module)
+        {:ok, {start, finish}}
 
       {:error, reason} ->
         {:error, reason}
+
+      other ->
+        {:error,
+         {Money.ExchangeRateError,
+          "#{inspect(api_module)}.historic_rates_period/2 returned #{inspect(other)}, " <>
+            "not a {start, finish} tuple of DateTimes"}}
     end
   end
 
@@ -648,20 +677,17 @@ defmodule Money.ExchangeRates.Retriever do
     end
   end
 
-  defp historic_rates_periods(datetime, to, config, starts) do
-    if DateTime.after?(datetime, to) do
-      {:ok, Enum.reverse(starts)}
-    else
-      with {:ok, {start, finish}} <- historic_rates_period(datetime, config) do
-        historic_rates_periods(finish, to, config, [start | starts])
-      end
-    end
-  end
-
+  # A moment within hours of the first or last year a `DateTime` can hold
+  # may have no UTC equivalent, such as the end of a period in the last
+  # hour of year 9999.
   defp utc(datetime) do
-    datetime
-    |> DateTime.to_unix(:microsecond)
-    |> DateTime.from_unix!(:microsecond)
+    case DateTime.from_unix(DateTime.to_unix(datetime, :microsecond), :microsecond) do
+      {:ok, datetime} ->
+        {:ok, datetime}
+
+      {:error, _reason} ->
+        {:error, {Money.ExchangeRateError, "#{datetime} is outside the range of a UTC DateTime"}}
+    end
   end
 
   # Calls a `Money.ExchangeRates.Cache` operation on `cache_module`. `args` is
