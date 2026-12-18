@@ -327,8 +327,7 @@ defmodule Money.ExchangeRates do
       #=> {:ok, %{AUD: Decimal.new("1.49"), EUR: Decimal.new("0.96"), USD: Decimal.new("1"), ...}}
 
   """
-  @spec historic_rates(Calendar.date() | DateTime.t()) ::
-          {:ok, t()} | {:error, {module(), binary}}
+  @spec historic_rates(Calendar.date()) :: {:ok, t()} | {:error, {module(), binary}}
   @spec historic_rates(Date.Range.t()) ::
           [{:ok, t()} | {:error, {module(), binary}}] | {:error, {module(), binary}}
   def historic_rates(date) do

@@ -155,7 +155,7 @@ defmodule Money.ExchangeRates.Retriever do
 
   """
 
-  @spec historic_rates(Calendar.date() | DateTime.t()) ::
+  @spec historic_rates(Calendar.date()) ::
           {:ok, ExchangeRates.t()} | {:error, {module(), binary}}
   @spec historic_rates(Date.Range.t()) ::
           [{:ok, ExchangeRates.t()} | {:error, {module(), binary}}]
@@ -164,7 +164,7 @@ defmodule Money.ExchangeRates.Retriever do
     historic_rates(__MODULE__, date_or_range)
   end
 
-  @spec historic_rates(GenServer.server(), Calendar.date() | DateTime.t()) ::
+  @spec historic_rates(GenServer.server(), Calendar.date()) ::
           {:ok, ExchangeRates.t()} | {:error, {module(), binary}}
   def historic_rates(retriever, %Date{calendar: Calendar.ISO} = date)
       when is_retriever(retriever) do
@@ -224,18 +224,14 @@ defmodule Money.ExchangeRates.Retriever do
       #=> [{:ok, %{AUD: Decimal.new("1.49"), ...}}, {:ok, %{AUD: Decimal.new("1.50"), ...}}]
 
   """
-  @spec historic_rates(Calendar.date() | DateTime.t(), Calendar.date() | DateTime.t()) ::
+  @spec historic_rates(Calendar.date(), Calendar.date()) ::
           [{:ok, ExchangeRates.t()} | {:error, {module(), binary}}]
           | {:error, {module(), binary}}
   def historic_rates(from, to) when is_map(from) and is_map(to) do
     historic_rates(__MODULE__, from, to)
   end
 
-  @spec historic_rates(
-          GenServer.server(),
-          Calendar.date() | DateTime.t(),
-          Calendar.date() | DateTime.t()
-        ) ::
+  @spec historic_rates(GenServer.server(), Calendar.date(), Calendar.date()) ::
           [{:ok, ExchangeRates.t()} | {:error, {module(), binary}}]
           | {:error, {module(), binary}}
   def historic_rates(
@@ -634,13 +630,13 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   # Rates for a `DateTime` are cached under the start of the period the API
-  # module puts it in. All moments are taken to UTC with microsecond
-  # precision, so equal instants always share one cache key.
+  # module puts it in. The moment and the start are taken to UTC with
+  # microsecond precision, so equal instants always share one cache key.
+  # `finish` is only compared, which a `DateTime` in any zone can be.
   defp historic_rates_period(datetime, %{api_module: api_module} = config) do
     with {:ok, datetime} <- utc(datetime),
          {:ok, {start, finish}} <- call_historic_rates_period(datetime, config),
-         {:ok, start} <- utc(start),
-         {:ok, finish} <- utc(finish) do
+         {:ok, start} <- utc(start) do
       period_containing(datetime, start, finish, api_module)
     end
   end
@@ -678,8 +674,8 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   # A moment within hours of the first or last year a `DateTime` can hold
-  # may have no UTC equivalent, such as the end of a period in the last
-  # hour of year 9999.
+  # may have no UTC equivalent, such as the last hour of year 9999 in a zone
+  # behind UTC.
   defp utc(datetime) do
     case DateTime.from_unix(DateTime.to_unix(datetime, :microsecond), :microsecond) do
       {:ok, datetime} ->

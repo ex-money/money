@@ -333,13 +333,9 @@ defmodule Money.ExchangeRates.RetrieverTest do
                []
     end
 
-    test "returns an error for a period ending after year 9999", %{name: name, pid: pid} do
-      assert Retriever.historic_rates(name, ~U[9999-12-31 23:30:00Z]) ==
-               {:error,
-                {Money.ExchangeRateError,
-                 "10000-01-01 00:00:00Z is outside the range of a UTC DateTime"}}
-
-      assert Process.alive?(pid)
+    test "retrieves the rates for the last hour of year 9999", %{name: name} do
+      assert {:ok, %{USD: usd}} = Retriever.historic_rates(name, ~U[9999-12-31 23:30:00Z])
+      assert usd == Decimal.new(23)
     end
 
     test "returns an error for a moment after year 9999 in UTC", %{name: name, pid: pid} do
