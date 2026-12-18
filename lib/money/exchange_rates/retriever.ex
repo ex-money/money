@@ -602,7 +602,7 @@ defmodule Money.ExchangeRates.Retriever do
   defp historic_rates_periods(from, to, %{api_module: api_module} = config) do
     if Code.ensure_loaded?(api_module) and
          function_exported?(api_module, :historic_rates_period, 2) do
-      period_starts(from, to, config, [])
+      period_starts(DateTime.compare(from, to), from, to, config, [])
     else
       historic_rates_dates(from, to)
     end
@@ -615,29 +615,20 @@ defmodule Money.ExchangeRates.Retriever do
     end
   end
 
-  defp period_starts(datetime, to, config, starts) do
-    period_starts(DateTime.compare(datetime, to), datetime, to, config, starts)
-  end
-
   defp period_starts(:gt, _datetime, _to, _config, starts) do
     {:ok, Enum.reverse(starts)}
-  end
-
-  defp period_starts(_order, datetime, to, config, starts) do
-    with {:ok, {start, finish}} <- historic_rates_period(datetime, config) do
-      period_starts(finish, to, config, [start | starts])
-    end
   end
 
   # Rates for a `DateTime` are cached under the start of the period the API
   # module puts it in. The moment and the start are taken to UTC with
   # microsecond precision, so equal instants always share one cache key.
   # `finish` is only compared, which a `DateTime` in any zone can be.
-  defp historic_rates_period(datetime, %{api_module: api_module} = config) do
+  defp period_starts(_order, datetime, to, %{api_module: api_module} = config, starts) do
     with {:ok, datetime} <- utc(datetime),
          {:ok, {start, finish}} <- call_historic_rates_period(datetime, config),
-         {:ok, start} <- utc(start) do
-      period_containing(datetime, start, finish, api_module)
+         {:ok, start} <- utc(start),
+         :ok <- period_containing(datetime, start, finish, api_module) do
+      period_starts(DateTime.compare(finish, to), finish, to, config, [start | starts])
     end
   end
 
@@ -664,7 +655,7 @@ defmodule Money.ExchangeRates.Retriever do
   # comes to an end.
   defp period_containing(datetime, start, finish, api_module) do
     if not DateTime.after?(start, datetime) and DateTime.before?(datetime, finish) do
-      {:ok, {start, finish}}
+      :ok
     else
       {:error,
        {Money.ExchangeRateError,
