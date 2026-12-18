@@ -150,12 +150,9 @@ defmodule Money.ExchangeRates.RetrieverTest do
       assert message =~ "is not a valid date"
     end
 
-    test "returns an error for a DateTime when the API module has historic rates by date only" do
+    test "takes a DateTime by its date when the API module has no periods" do
       assert Retriever.historic_rates(~U[2017-01-01 10:42:00Z]) ==
-               {:error,
-                {Money.ExchangeRateError,
-                 "Money.ExchangeRatesMock has historic exchange rates by date only, " <>
-                   "not for 2017-01-01 10:42:00Z"}}
+               {:ok, %{AUD: Decimal.new("0.5"), EUR: Decimal.new("1.1"), USD: Decimal.new("0.7")}}
     end
   end
 
@@ -210,20 +207,14 @@ defmodule Money.ExchangeRates.RetrieverTest do
       assert message =~ "is not a valid date"
     end
 
-    test "returns an error rather than a range of dates for DateTimes" do
+    test "takes a range of DateTimes by their dates when the API module has no periods" do
       assert Retriever.historic_rates(~U[2017-01-01 10:00:00Z], ~U[2017-01-02 10:00:00Z]) ==
-               {:error,
-                {Money.ExchangeRateError,
-                 "Money.ExchangeRatesMock has historic exchange rates by date only, " <>
-                   "not for 2017-01-01 10:00:00Z"}}
+               Retriever.historic_rates(~D[2017-01-01], ~D[2017-01-02])
     end
 
-    test "returns an error for a range from a date to a DateTime" do
+    test "takes a range from a date to a DateTime by its dates" do
       assert Retriever.historic_rates(~D[2017-01-01], ~U[2017-01-02 10:00:00Z]) ==
-               {:error,
-                {Money.ExchangeRateError,
-                 "A range of historic rates takes two dates or two DateTimes, not " <>
-                   "~D[2017-01-01]..~U[2017-01-02 10:00:00Z]"}}
+               Retriever.historic_rates(~D[2017-01-01], ~D[2017-01-02])
     end
   end
 
@@ -311,6 +302,14 @@ defmodule Money.ExchangeRates.RetrieverTest do
                Retriever.historic_rates(name, ~U[2017-01-01 10:05:00Z], ~U[2017-01-01 10:55:00Z])
 
       assert usd == Decimal.new(10)
+    end
+
+    test "a range from a date to a DateTime is taken by its dates", %{name: name} do
+      assert [{:ok, _rates1}, {:ok, _rates2}] =
+               Retriever.historic_rates(name, ~D[2017-01-01], ~U[2017-01-02 10:00:00Z])
+
+      assert_received {:get_historic_rates, ~D[2017-01-01]}
+      assert_received {:get_historic_rates, ~D[2017-01-02]}
     end
 
     test "a range ending before it starts returns no results", %{name: name} do

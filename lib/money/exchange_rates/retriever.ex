@@ -134,9 +134,9 @@ defmodule Money.ExchangeRates.Retriever do
   ### Arguments
 
   * `date_or_range` is a `t:Date.t/0` or any date-compatible map or
-    struct (`t:Calendar.date/0`), a `t:Date.Range.t/0` created by
-    `Date.range/2`, or a `t:DateTime.t/0` whose period's rates are
-    retrieved if the API module implements
+    struct (`t:Calendar.date/0`), or a `t:Date.Range.t/0` created by
+    `Date.range/2`. A `t:DateTime.t/0` is taken by the period containing
+    it if the API module implements
     `c:Money.ExchangeRates.historic_rates_period/2`.
 
   ### Returns
@@ -196,16 +196,15 @@ defmodule Money.ExchangeRates.Retriever do
   Retrieves historic exchange rates for a range of dates, or for a date
   with a named retriever, and stores them.
 
-  A range may instead run from one `t:DateTime.t/0` to another if the API
-  module implements `c:Money.ExchangeRates.historic_rates_period/2`. Rates
-  are then retrieved for each period from the one containing `from` to the
-  one containing `to`.
+  If `from` and `to` are both a `t:DateTime.t/0` and the API module
+  implements `c:Money.ExchangeRates.historic_rates_period/2`, rates are
+  retrieved for each period from the one containing `from` to the one
+  containing `to`.
 
   ### Arguments
 
   * `from` and `to` are each a `t:Date.t/0` or any date-compatible map
-    or struct (`t:Calendar.date/0`), or each a `t:DateTime.t/0`, bounding
-    the range, or
+    or struct (`t:Calendar.date/0`) bounding the range, or
 
   * `retriever` is the name or pid of a running retriever and the second
     argument a date or a `t:Date.Range.t/0`, as for `historic_rates/1`.
@@ -252,14 +251,6 @@ defmodule Money.ExchangeRates.Retriever do
     with {:ok, periods} <- call_retriever(retriever, {:historic_rates_periods, from, to}) do
       for period <- periods, do: historic_rates(retriever, period)
     end
-  end
-
-  def historic_rates(_retriever, from, to)
-      when is_struct(from, DateTime) or is_struct(to, DateTime) do
-    {:error,
-     {Money.ExchangeRateError,
-      "A range of historic rates takes two dates or two DateTimes, " <>
-        "not #{inspect(from)}..#{inspect(to)}"}}
   end
 
   def historic_rates(
@@ -470,15 +461,28 @@ defmodule Money.ExchangeRates.Retriever do
   @impl true
   def handle_call({:historic_rates, %DateTime{} = datetime}, _from, state) do
     reply =
-      with {:ok, {start, _finish}} <- historic_rates_period(datetime, state.config) do
-        retrieve_historic_rates(start, state)
+      if historic_rates_by_period?(state.config) do
+        with {:ok, {start, _finish}} <- historic_rates_period(datetime, state.config) do
+          retrieve_historic_rates(start, state)
+        end
+      else
+        with {:ok, date} <- date_from_map(datetime), do: retrieve_historic_rates(date, state)
       end
 
     {:reply, reply, state}
   end
 
   def handle_call({:historic_rates_periods, from, to}, _from, state) do
-    {:reply, historic_rates_periods(from, to, state.config, []), state}
+    reply =
+      if historic_rates_by_period?(state.config) do
+        historic_rates_periods(from, to, state.config, [])
+      else
+        with {:ok, from} <- date_from_map(from), {:ok, to} <- date_from_map(to) do
+          {:ok, Date.range(from, to)}
+        end
+      end
+
+    {:reply, reply, state}
   end
 
   def handle_call({:historic_rates, date}, _from, state) do
@@ -608,28 +612,25 @@ defmodule Money.ExchangeRates.Retriever do
     end
   end
 
+  # A service without the callback has rates by date, so a `DateTime` is
+  # taken by its date, as any other date-compatible map is.
+  defp historic_rates_by_period?(%{api_module: api_module}) do
+    Code.ensure_loaded?(api_module) and
+      function_exported?(api_module, :historic_rates_period, 2)
+  end
+
   # Rates for a `DateTime` are cached under the start of the period the API
   # module puts it in. All moments are taken to UTC with microsecond
-  # precision, so equal instants always share one cache key. A service
-  # without the callback has rates by date only, and a date's rates are not
-  # those of a moment within it, so the `DateTime` is refused rather than
-  # truncated to its date.
+  # precision, so equal instants always share one cache key.
   defp historic_rates_period(datetime, %{api_module: api_module} = config) do
-    if Code.ensure_loaded?(api_module) and
-         function_exported?(api_module, :historic_rates_period, 2) do
-      datetime = utc(datetime)
+    datetime = utc(datetime)
 
-      case call_api_module(config, :historic_rates_period, [datetime, config]) do
-        {%DateTime{} = start, %DateTime{} = finish} ->
-          period_containing(datetime, utc(start), utc(finish), api_module)
+    case call_api_module(config, :historic_rates_period, [datetime, config]) do
+      {%DateTime{} = start, %DateTime{} = finish} ->
+        period_containing(datetime, utc(start), utc(finish), api_module)
 
-        {:error, reason} ->
-          {:error, reason}
-      end
-    else
-      {:error,
-       {Money.ExchangeRateError,
-        "#{inspect(api_module)} has historic exchange rates by date only, not for #{datetime}"}}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

@@ -134,11 +134,11 @@ defmodule Money.ExchangeRates do
   Invoked to return the period whose historic exchange rates apply
   at a given moment.
 
-  This callback is optional. A service that implements it accepts a
-  `DateTime.t()` in `historic_rates/1`, and a range of them in
-  `Money.ExchangeRates.Retriever.historic_rates/2`: its rates are requested
+  This callback is optional. When a service implements it, a `DateTime.t()`
+  given to `historic_rates/1`, or a range of them given to
+  `Money.ExchangeRates.Retriever.historic_rates/2`, has its rates requested
   from `c:get_historic_rates/2` with the start of each period and cached for
-  the whole period. Without it, historic rates are available by date only.
+  the whole period. Without it, a `DateTime.t()` is taken by its date.
 
   * `datetime` is a `DateTime.t()` in UTC
 
@@ -307,9 +307,10 @@ defmodule Money.ExchangeRates do
   ### Arguments
 
   * `date` is a `t:Date.t/0` or any date-compatible map or struct
-    (`t:Calendar.date/0`) in the `Calendar.ISO` calendar, a
-    `t:Date.Range.t/0`, or a `t:DateTime.t/0` if the configured API
-    module implements `c:historic_rates_period/2`.
+    (`t:Calendar.date/0`) in the `Calendar.ISO` calendar, or a
+    `t:Date.Range.t/0`. A `t:DateTime.t/0` is taken by the period
+    containing it if the configured API module implements
+    `c:historic_rates_period/2`.
 
   ### Returns
 
