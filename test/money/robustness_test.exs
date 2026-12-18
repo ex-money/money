@@ -17,6 +17,10 @@ defmodule Money.RobustnessTest do
 
     @impl true
     def get_historic_rates(_date, _config), do: raise(ArgumentError, "malformed provider response")
+
+    @impl true
+    def historic_rates_period(_datetime, _config),
+      do: raise(ArgumentError, "malformed provider response")
   end
 
   # An exchange rates API module that returns its error reason as a bare
@@ -234,6 +238,11 @@ defmodule Money.RobustnessTest do
 
       assert {:error, {Money.ExchangeRateError, _}} =
                Retriever.historic_rates(name, ~D[2026-01-01])
+
+      assert Process.alive?(pid)
+
+      assert {:error, {Money.ExchangeRateError, _}} =
+               Retriever.historic_rates(name, ~U[2026-01-01 10:00:00Z])
 
       assert Process.alive?(pid)
     end

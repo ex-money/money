@@ -39,6 +39,39 @@ defmodule Money.ExchangeRates.RetrieverTest do
     def store_historic_rates(_rates, _date), do: :ok
   end
 
+  # A `Money.ExchangeRates` implementation whose periods are empty, so none
+  # contains the moment it was asked for, to prove that a range of `DateTime`s
+  # returns an error rather than never reaching its end.
+  defmodule EmptyPeriodMock do
+    @moduledoc false
+    @behaviour Money.ExchangeRates
+
+    @impl true
+    def get_latest_rates(_config), do: {:ok, %{USD: Decimal.new(1)}}
+
+    @impl true
+    def get_historic_rates(_period, _config), do: {:ok, %{USD: Decimal.new(1)}}
+
+    @impl true
+    def historic_rates_period(datetime, _config), do: {datetime, datetime}
+  end
+
+  # A `Money.ExchangeRates` implementation whose `historic_rates_period/2`
+  # returns the moment itself rather than a `{start, finish}` period.
+  defmodule MalformedPeriodMock do
+    @moduledoc false
+    @behaviour Money.ExchangeRates
+
+    @impl true
+    def get_latest_rates(_config), do: {:ok, %{USD: Decimal.new(1)}}
+
+    @impl true
+    def get_historic_rates(_period, _config), do: {:ok, %{USD: Decimal.new(1)}}
+
+    @impl true
+    def historic_rates_period(datetime, _config), do: datetime
+  end
+
   setup do
     Application.put_env(:ex_money, :exchange_rates_http_client, Money.ExchangeRatesHttpMock)
     start_supervised!(Retriever)
@@ -132,6 +165,11 @@ defmodule Money.ExchangeRates.RetrieverTest do
 
       assert message =~ "is not a valid date"
     end
+
+    test "takes a DateTime by its date when the API module has no periods" do
+      assert Retriever.historic_rates(~U[2017-01-01 10:42:00Z]) ==
+               {:ok, %{AUD: Decimal.new("0.5"), EUR: Decimal.new("1.1"), USD: Decimal.new("0.7")}}
+    end
   end
 
   describe "historic_rates/2" do
@@ -183,6 +221,184 @@ defmodule Money.ExchangeRates.RetrieverTest do
                Retriever.historic_rates(~N[2017-01-01 00:00:00], %{year: 2017, month: 13, day: 1})
 
       assert message =~ "is not a valid date"
+    end
+
+    test "takes a range of DateTimes by their dates when the API module has no periods" do
+      assert Retriever.historic_rates(~U[2017-01-01 10:00:00Z], ~U[2017-01-02 10:00:00Z]) ==
+               Retriever.historic_rates(~D[2017-01-01], ~D[2017-01-02])
+    end
+
+    test "takes a range from a date to a DateTime by its dates" do
+      assert Retriever.historic_rates(~D[2017-01-01], ~U[2017-01-02 10:00:00Z]) ==
+               Retriever.historic_rates(~D[2017-01-01], ~D[2017-01-02])
+    end
+  end
+
+  describe "historic_rates/2 and historic_rates/3 with DateTimes" do
+    setup do
+      config = %{
+        Money.ExchangeRates.default_config()
+        | api_module: Money.ExchangeRatesHourlyMock,
+          callback_module: Money.ExchangeRatesCallbackMock,
+          retriever_options: %{test_pid: self()}
+      }
+
+      {name, pid} = start_named(config)
+      {:ok, name: name, pid: pid}
+    end
+
+    test "retrieves the rates for the period containing it", %{name: name} do
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z]) ==
+               {:ok, %{AUD: Decimal.new("0.5"), EUR: Decimal.new("1.1"), USD: Decimal.new(10)}}
+
+      assert_received {:get_historic_rates, ~U[2017-01-01 10:00:00.000000Z]}
+    end
+
+    test "answers another moment of the same period from the cache", %{name: name} do
+      assert {:ok, rates} = Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z])
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:59:59.999999Z]) == {:ok, rates}
+
+      assert_received {:get_historic_rates, _period}
+      refute_received {:get_historic_rates, _period}
+    end
+
+    test "places a DateTime in another time zone by its UTC moment", %{name: name} do
+      paris = %DateTime{
+        ~U[2017-01-01 11:42:00Z]
+        | hour: 12,
+          time_zone: "Europe/Paris",
+          zone_abbr: "CET",
+          utc_offset: 3600
+      }
+
+      assert {:ok, %{USD: usd}} = Retriever.historic_rates(name, paris)
+      assert usd == Decimal.new(11)
+      assert_received {:get_historic_rates, ~U[2017-01-01 11:00:00.000000Z]}
+    end
+
+    test "passes the period to the historic_rates_retrieved callback", %{name: name, pid: pid} do
+      Code.ensure_loaded!(Money.ExchangeRatesCallbackMock)
+      :erlang.trace_pattern({Money.ExchangeRatesCallbackMock, :_, :_}, true, [:local])
+      :erlang.trace(pid, true, [:call])
+
+      on_exit(fn ->
+        :erlang.trace_pattern({Money.ExchangeRatesCallbackMock, :_, :_}, false, [:local])
+      end)
+
+      assert {:ok, _rates} = Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z])
+
+      assert_receive {:trace, ^pid, :call,
+                      {Money.ExchangeRatesCallbackMock, :historic_rates_retrieved,
+                       [_rates, ~U[2017-01-01 10:00:00.000000Z]]}}
+    end
+
+    test "still retrieves the rates for a Date by date", %{name: name} do
+      assert {:ok, _rates} = Retriever.historic_rates(name, ~D[2017-01-01])
+      assert_received {:get_historic_rates, ~D[2017-01-01]}
+    end
+
+    test "returns the rates for each period of a range, the last containing its end",
+         %{name: name} do
+      assert [{:ok, %{USD: ten}}, {:ok, %{USD: eleven}}, {:ok, %{USD: twelve}}] =
+               Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z], ~U[2017-01-01 12:10:00Z])
+
+      assert {ten, eleven, twelve} == {Decimal.new(10), Decimal.new(11), Decimal.new(12)}
+      assert_received {:get_historic_rates, ~U[2017-01-01 10:00:00.000000Z]}
+      assert_received {:get_historic_rates, ~U[2017-01-01 11:00:00.000000Z]}
+      assert_received {:get_historic_rates, ~U[2017-01-01 12:00:00.000000Z]}
+    end
+
+    test "a range ending where a period starts includes that period", %{name: name} do
+      assert [{:ok, _rates10}, {:ok, _rates11}] =
+               Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z], ~U[2017-01-01 11:00:00Z])
+    end
+
+    test "a range within one period returns one result", %{name: name} do
+      assert [{:ok, %{USD: usd}}] =
+               Retriever.historic_rates(name, ~U[2017-01-01 10:05:00Z], ~U[2017-01-01 10:55:00Z])
+
+      assert usd == Decimal.new(10)
+    end
+
+    test "a range from a date to a DateTime is taken by its dates", %{name: name} do
+      assert [{:ok, _rates1}, {:ok, _rates2}] =
+               Retriever.historic_rates(name, ~D[2017-01-01], ~U[2017-01-02 10:00:00Z])
+
+      assert_received {:get_historic_rates, ~D[2017-01-01]}
+      assert_received {:get_historic_rates, ~D[2017-01-02]}
+    end
+
+    test "a range ending before it starts returns no results", %{name: name} do
+      assert Retriever.historic_rates(name, ~U[2017-01-01 12:00:00Z], ~U[2017-01-01 10:00:00Z]) ==
+               []
+    end
+
+    test "retrieves the rates for the last hour of year 9999", %{name: name} do
+      assert {:ok, %{USD: usd}} = Retriever.historic_rates(name, ~U[9999-12-31 23:30:00Z])
+      assert usd == Decimal.new(23)
+    end
+
+    test "returns an error for a moment after year 9999 in UTC", %{name: name, pid: pid} do
+      new_york = %DateTime{
+        ~U[9999-12-31 23:30:00Z]
+        | time_zone: "America/New_York",
+          zone_abbr: "EST",
+          utc_offset: -18_000
+      }
+
+      assert Retriever.historic_rates(name, new_york) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "9999-12-31 23:30:00-05:00 EST America/New_York " <>
+                   "is outside the range of a UTC DateTime"}}
+
+      assert Process.alive?(pid)
+    end
+
+    test "a range returns an error when the service is not running", %{name: name} do
+      stop_supervised!(name)
+
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:00:00Z], ~U[2017-01-01 12:00:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError, "Exchange rate service does not appear to be running"}}
+    end
+  end
+
+  describe "an API module whose periods do not contain the moment asked for" do
+    setup do
+      config = %{Money.ExchangeRates.default_config() | api_module: EmptyPeriodMock}
+      {name, _pid} = start_named(config)
+      {:ok, name: name}
+    end
+
+    test "returns an error for a DateTime", %{name: name} do
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "Money.ExchangeRates.RetrieverTest.EmptyPeriodMock.historic_rates_period/2 " <>
+                   "returned 2017-01-01 10:42:00.000000Z..2017-01-01 10:42:00.000000Z, " <>
+                   "which does not contain 2017-01-01 10:42:00.000000Z"}}
+    end
+
+    test "returns an error rather than looping for a range", %{name: name} do
+      assert {:error, {Money.ExchangeRateError, _message}} =
+               Retriever.historic_rates(name, ~U[2017-01-01 10:00:00Z], ~U[2017-01-01 12:00:00Z])
+    end
+  end
+
+  describe "an API module whose periods are not {start, finish} tuples" do
+    test "returns an error and keeps the retriever running" do
+      config = %{Money.ExchangeRates.default_config() | api_module: MalformedPeriodMock}
+      {name, pid} = start_named(config)
+
+      assert Retriever.historic_rates(name, ~U[2017-01-01 10:42:00Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "Money.ExchangeRates.RetrieverTest.MalformedPeriodMock.historic_rates_period/2 " <>
+                   "returned ~U[2017-01-01 10:42:00.000000Z], " <>
+                   "not a {start, finish} tuple of DateTimes"}}
+
+      assert Process.alive?(pid)
     end
   end
 
