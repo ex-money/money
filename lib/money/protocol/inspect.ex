@@ -3,6 +3,7 @@ defimpl Inspect, for: Money do
 
   # `:digital_token` is an optional dependency. See `Money` for context.
   @compile {:no_warn_undefined, DigitalToken}
+  @digital_token Localize.Utils.Code.ensure_compiled?(DigitalToken)
 
   # A money whose amount is not a Decimal cannot be written as
   # `Money.new/3`, so it is shown as the struct it is, for the error
@@ -39,7 +40,7 @@ defimpl Inspect, for: Money do
   # as it does "BTC", and otherwise its identifier: "USDT" names one token
   # per chain, and "EUR", the short name of a token too, is the euro.
   defp token_name(token_id) do
-    if Code.ensure_loaded?(DigitalToken) do
+    if @digital_token do
       readable_name(apply(DigitalToken, :short_name, [token_id]), token_id)
     else
       token_id

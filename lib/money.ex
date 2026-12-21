@@ -40,6 +40,7 @@ defmodule Money do
   # guarded with `Code.ensure_loaded?(DigitalToken)`, but the compiler still
   # warns about unknown remote calls. Suppress those warnings.
   @compile {:no_warn_undefined, DigitalToken}
+  @digital_token Localize.Utils.Code.ensure_compiled?(DigitalToken)
 
   @typedoc """
   A value that can reference a currency. This is either:
@@ -821,7 +822,7 @@ defmodule Money do
   end
 
   defp shared_token_name(text) do
-    if Code.ensure_loaded?(DigitalToken) and not Localize.Currency.known_currency_code?(text) do
+    if @digital_token and not Localize.Currency.known_currency_code?(text) do
       token_id(text, [])
     else
       :error
@@ -834,7 +835,7 @@ defmodule Money do
   # without it nothing is looked up and no text is ambiguous. As before,
   # tokens are not tried for a fuzzy match.
   defp put_token_resolver(parse_options, nil) do
-    if Code.ensure_loaded?(DigitalToken) do
+    if @digital_token do
       Keyword.put(parse_options, :caller_currency, &token_currency/1)
     else
       parse_options
@@ -869,7 +870,7 @@ defmodule Money do
   # symbol. The symbol is the one `to_string/2` writes, so "₿1.234" parses
   # back.
   defp maybe_token(text) do
-    if Code.ensure_loaded?(DigitalToken) do
+    if @digital_token do
       case token_id(text, []) do
         {:ok, token_id} -> {:ok, token_id}
         {:error, _shared_name} -> :error
@@ -1108,7 +1109,7 @@ defmodule Money do
   end
 
   defp digital_token_symbol(token_id) when is_binary(token_id) do
-    if Code.ensure_loaded?(DigitalToken) do
+    if @digital_token do
       symbols = apply(DigitalToken, :symbols, [])
       Map.get(symbols, token_id) || digital_token_short_name(token_id)
     else
@@ -4159,7 +4160,7 @@ defmodule Money do
   end
 
   defp validate_digital_token(currency_code, options, original_error) do
-    if Code.ensure_loaded?(DigitalToken) do
+    if @digital_token do
       case token_id(currency_code, options) do
         {:ok, token_id} -> {:ok, token_id}
         {:error, _shared_name} = error -> error
@@ -4364,7 +4365,7 @@ defmodule Money do
   end
 
   defp digital_token?(currency) do
-    Code.ensure_loaded?(DigitalToken) and match?({:ok, _token_id}, token_id(currency, []))
+    @digital_token and match?({:ok, _token_id}, token_id(currency, []))
   end
 
   defp separators_currency(currency, locale) do
