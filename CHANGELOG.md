@@ -26,6 +26,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * `Money.Subscription.change_plan/3` returns `{:error, {exception, message}}` for plans in different currencies and for an invalid plan, subscription, date or option, where it raised. That includes a missing `:current_interval_started`, for which only `Money.Subscription.change_plan!/3` now raises.
 
+* `Money.Subscription.change_plan/3` returns a `Money.Subscription.DateError` for an effective date outside the current interval, where the credit was negative or more than the price. The day the next interval starts is still accepted.
+
 * `Money.Subscription.new/3` returns an error for a plan whose price is not a finite `t:Money.t/0`, and for a date that does not exist, where it accepted both. Options that are not a keyword list return an error, where they raised.
 
 * `Money.Subscription.Plan.new/3` refuses an `interval_count` of zero or less, for which `Money.Subscription.current_interval_start_date/2` never returned. The functions of `Money.Subscription` that change or start a plan return a `Money.Subscription.PlanError` for a map with such a count.

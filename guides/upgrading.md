@@ -254,6 +254,17 @@ iex> Money.Subscription.change_plan(dollars, dollars)
 {:error, {ArgumentError, "change_plan requires the option :current_interval_started"}}
 ```
 
+An effective date outside the current interval is an error too. Money 6.5.0 gave a negative credit, and so a bill above the price, for a later date, and a credit above the price for an earlier one:
+
+```elixir
+iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month)
+iex> subscription = Money.Subscription.new!(plan, ~D[2026-01-01])
+iex> Money.Subscription.change_plan(subscription, plan, today: ~D[2026-01-10], effective: ~D[2026-02-02])
+{:error, {Money.Subscription.DateError, "The effective date ~D[2026-02-02] is outside the current interval, which starts on ~D[2026-01-01] and is followed by the next on ~D[2026-02-01]."}}
+```
+
+To change a plan later than that, make the change once the interval it belongs to has started. If you give `change_plan/3` a plan, `:current_interval_started` must be the start of the current interval, not the date the customer first subscribed.
+
 `Money.Subscription.new/3` returns an error for a plan whose price is not a finite money, and for a date that does not exist, such as one in month 13. Money 6.5.0 accepted both, and only a later change or bill showed the mistake.
 
 Code that rescues an exception from `change_plan/3` should match the error instead, or call `Money.Subscription.change_plan!/3`, which raises it.

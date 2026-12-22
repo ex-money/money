@@ -863,6 +863,90 @@ defmodule MoneySubscriptionTest do
     Subscription.change_plan!(subscription, plan, options)
   end
 
+  describe "change_plan/3 with an effective date outside the current interval" do
+    test "returns an error for a plan and for a subscription" do
+      for {interval, count, started, ends} <- [
+            {:day, 1, ~D[2026-01-01], ~D[2026-01-02]},
+            {:week, 2, ~D[2026-01-01], ~D[2026-01-15]},
+            {:month, 1, ~D[2026-01-31], ~D[2026-02-28]},
+            {:year, 1, ~D[2024-02-29], ~D[2025-02-28]}
+          ],
+          prorate <- [:price, :period],
+          outside <-
+            [Date.add(started, -400), Date.add(started, -1)] ++
+              [Date.add(ends, 1), Date.add(ends, 400)] do
+        current = plan("100", interval, count)
+        options = [effective: outside, prorate: prorate, today: started]
+        subscription = Subscription.new!(current, started)
+
+        assert {:error, {Subscription.DateError, message}} =
+                 Subscription.change_plan(subscription, plan("20"), options)
+
+        assert message ==
+                 "The effective date #{inspect(outside)} is outside the current interval, " <>
+                   "which starts on #{inspect(started)} and is followed by the next on " <>
+                   "#{inspect(ends)}."
+
+        assert Subscription.change_plan(
+                 current,
+                 plan("20"),
+                 [current_interval_started: started] ++ options
+               ) == {:error, {Subscription.DateError, message}}
+      end
+    end
+
+    test "accepts the first day of the interval and the day the next one starts" do
+      subscription = Subscription.new!(plan("100"), ~D[2026-01-31])
+
+      for prorate <- [:price, :period],
+          {date, credit} <- [{~D[2026-01-31], "100"}, {~D[2026-02-28], "0"}] do
+        options = [today: ~D[2026-01-31], effective: date, prorate: prorate]
+        changed = Subscription.change_plan!(subscription, plan("200"), options)
+        {change, _plan} = Subscription.latest_plan(changed)
+        assert Money.equal?(change.credit_amount, Money.new(:USD, credit))
+      end
+
+      options = [today: ~D[2026-01-31]]
+      next_period = Subscription.change_plan!(subscription, plan("200"), options)
+
+      on_that_day =
+        Subscription.change_plan!(subscription, plan("200"), [effective: ~D[2026-02-28]] ++ options)
+
+      {expected, _plan} = Subscription.latest_plan(next_period)
+      {change, _plan} = Subscription.latest_plan(on_that_day)
+      assert change.next_interval_starts == ~D[2026-03-31]
+      assert change.next_interval_starts == expected.next_interval_starts
+      assert Money.equal?(change.first_billing_amount, expected.first_billing_amount)
+    end
+
+    test "uses the whole of an interval extended by days of credit" do
+      subscription =
+        Subscription.new!(plan("100"), ~D[2026-01-01]) |> extend(plan("50"), ~D[2026-01-15])
+
+      for {date, result} <- [
+            {~D[2026-01-14], :error},
+            {~D[2026-01-15], :ok},
+            {~D[2026-03-20], :ok},
+            {~D[2026-03-21], :ok},
+            {~D[2026-03-22], :error}
+          ] do
+        options = [today: ~D[2026-02-20], effective: date]
+        assert elem(Subscription.change_plan(subscription, plan("80"), options), 0) == result
+      end
+    end
+
+    test "returns an error for `:immediately` after the interval a plan is given with" do
+      options = [
+        current_interval_started: ~D[2026-01-01],
+        today: ~D[2026-03-01],
+        effective: :immediately
+      ]
+
+      assert {:error, {Subscription.DateError, _}} =
+               Subscription.change_plan(plan("10"), plan("20"), options)
+    end
+  end
+
   describe "new/3 with an invalid argument" do
     test "returns an error for a plan without a usable price" do
       for price <- [

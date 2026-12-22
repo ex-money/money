@@ -703,7 +703,9 @@ defmodule Money.Subscription do
 
   * `:effective` defines when the new plan comes into effect.  The values are `:immediately`,
     a `Date.t` or `:next_period`.  The default is `:next_period`.  Note that the date
-    applied in the case of `:immediately` is the option `:today`.
+    applied in the case of `:immediately` is the option `:today`. The date must be in the
+    current interval, or be the day the next interval starts, which is the same as
+    `:next_period`.
 
   * `:current_interval_started` is the `Date.t`, or other map with the fields `year`, `month`,
     `day` and `calendar`, on which the current interval started. It is required when
@@ -776,8 +778,8 @@ defmodule Money.Subscription do
 
   * `{:error, {exception, message}}`. The exception is `ArgumentError` for plans in
     different currencies and for a missing or invalid option,
-    `Money.Subscription.DateError` for an invalid date, and
-    `Money.Subscription.PlanError` for a plan or subscription that is not valid and for
+    `Money.Subscription.DateError` for an invalid date and for an effective date outside
+    the current interval, and `Money.Subscription.PlanError` for a plan or subscription that is not valid and for
     a credit prorated as a `:period` of a new plan with a price of zero, since no number
     of free days uses it up.
 
@@ -1014,11 +1016,25 @@ defmodule Money.Subscription do
     # cannot be resolved (for example a runtime-registered custom currency
     # that is no longer in the store), and prorating one when the credit
     # cannot be applied. Either is returned as it is.
-    unused = unused_interval(current, effective_date)
-    new_options = new_plan_options(current, effective_date, options)
-
-    with {:ok, credit} <- plan_credit(unused, options) do
+    with :ok <- check_within_interval(current, effective_date),
+         unused = unused_interval(current, effective_date),
+         {:ok, credit} <- plan_credit(unused, options) do
+      new_options = new_plan_options(current, effective_date, options)
       prorate(new_plan, unused, credit, effective_date, options[:prorate], new_options)
+    end
+  end
+
+  # A change takes effect from the first day of the current interval to the
+  # day the next one starts, when no credit is left, as for `:next_period`.
+  # Outside them the credit would be more than was paid, or negative.
+  defp check_within_interval(%{started: started, ends: ends}, effective_date) do
+    if Date.compare(effective_date, started) == :lt or Date.compare(effective_date, ends) == :gt do
+      {:error,
+       {Subscription.DateError,
+        "The effective date #{inspect(effective_date)} is outside the current interval, " <>
+          "which starts on #{inspect(started)} and is followed by the next on #{inspect(ends)}."}}
+    else
+      :ok
     end
   end
 

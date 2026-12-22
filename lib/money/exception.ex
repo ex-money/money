@@ -203,7 +203,8 @@ defmodule Money.Subscription.DateError do
   @moduledoc """
   Returned by `Money.Subscription.new/3` when the effective date is not a
   valid date, and by `Money.Subscription.change_plan/3` when that or another
-  of its dates is not.
+  of its dates is not, or when the effective date is outside the current
+  interval.
 
   """
 

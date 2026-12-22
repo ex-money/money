@@ -4,8 +4,6 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Open
 
-* [ ] **Decide what an effective date outside the current interval means** — `Money.Subscription.change_plan/3` accepts one, giving a negative credit after the interval's end and a credit above the price before its start.
-
 * [ ] **Validate `:round_nearest` in `Money.Currency.new/2`** — the doc gives "such as 0.05", which raises; the option is not checked when the currency is defined.
 
 * [ ] **Review PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback. Two retriever crashes (a callback returning the wrong shape, a `DateTime` near year 9999), a breaking change for date-only services and no CHANGELOG entry remain.
@@ -23,6 +21,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 * [ ] **Prove `Money.Financial`** — it computes with floats and `:math.pow/2`, which Lynx treats as opaque. Revive if it moves to decimal arithmetic.
 
 ## Done
+
+* [x] **Refuse an effective date outside the current interval** — `Money.Subscription.change_plan/3` returns a `DateError`; the day the next interval starts is accepted, as `:next_period`. 2026-12-22, for v6.6.0.
 
 * [x] **Return errors from `Money.Subscription.new/3` for bad arguments** — a plan without a finite price, a date that does not exist and options that are not a keyword list return an error. 2026-12-22, for v6.6.0.
 
