@@ -287,10 +287,11 @@ defmodule Money.ExchangeRates.RetrieverTest do
 
     test "Money.sum/1 of 1 USD and 2 USD returns 3 USD without calling the retriever" do
       stop_supervised!(Retriever)
-      # Stands in for a retriever that exits on its next message.
-      retriever = spawn(fn -> receive do: (_ -> :ok) end)
+      # Stands in for a retriever that exits on its next message. It is
+      # supervised so that it has exited, and freed the name, before the next
+      # test starts a retriever.
+      retriever = start_supervised!({Task, fn -> receive do: (_ -> :ok) end})
       Process.register(retriever, Retriever)
-      on_exit(fn -> Process.exit(retriever, :kill) end)
 
       assert Money.sum([Money.new(:USD, 1), Money.new(:USD, 2)]) == {:ok, Money.new(:USD, 3)}
       assert Process.alive?(retriever)
