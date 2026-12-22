@@ -1,9 +1,6 @@
 defimpl Inspect, for: Money do
   import Money, only: [is_digital_token: 1]
 
-  # `:digital_token` is an optional dependency. See `Money` for context.
-  @compile {:no_warn_undefined, DigitalToken}
-
   # A money whose amount is not a Decimal cannot be written as
   # `Money.new/3`, so it is shown as the struct it is, for the error
   # messages that name it.
@@ -39,14 +36,7 @@ defimpl Inspect, for: Money do
   # as it does "BTC", and otherwise its identifier: "USDT" names one token
   # per chain, and "EUR", the short name of a token too, is the euro.
   defp token_name(token_id) do
-    if Money.digital_token_available?() do
-      readable_name(apply(DigitalToken, :short_name, [token_id]), token_id)
-    else
-      token_id
-    end
-  end
-
-  defp readable_name({:ok, name}, token_id) do
+    name = Money.digital_token_short_name(token_id)
     money = Money.new(name, 0)
 
     if match?(%Money{currency: ^token_id}, money) do
@@ -54,9 +44,5 @@ defimpl Inspect, for: Money do
     else
       token_id
     end
-  end
-
-  defp readable_name(_no_name, token_id) do
-    token_id
   end
 end

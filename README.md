@@ -21,7 +21,7 @@ How is this opinion expressed?
    * `Money.known_current_currencies/0` returns the ISO 4217 currency codes currently in use
    * `Money.known_historic_currencies/0` returns the list of historic ISO 4217 currency codes
    * `Money.known_tender_currencies/0` returns the list of ISO 4217 currencies known to be legal tender
-   * `DigitalToken.tokens/0` returns a map of the known ISO 24165 digital tokens.
+   * `DigitalToken.tokens/0` returns a map of the known ISO 24165 digital tokens, when the optional [digital_token](https://hexdocs.pm/ex_money/readme.html#digital-tokens) package is installed.
 
 3. Money arithmetic can only be performed when both operands are of the same currency.
 
@@ -837,6 +837,40 @@ def deps do
   ]
 end
 ```
+
+### Digital tokens
+
+Digital tokens (crypto currencies), such as `Money.new("BTC", "1.5")`, need the optional package [digital_token](https://hex.pm/packages/digital_token):
+
+```elixir
+def deps do
+  [
+    {:ex_money, "~> 6.6"},
+    {:digital_token, "~> 2.0"},
+    ...
+  ]
+end
+```
+
+Without it, the name or identifier of a token is an unknown currency and returns an error.
+
+`Money` checks for `digital_token` when it is compiled, not when it runs, and Mix does not recompile `ex_money` when another dependency is added or removed. **If you add or remove `digital_token` in a project that is already built, rebuild `ex_money`:**
+
+```bash
+mix deps.clean ex_money --build
+```
+
+```bash
+mix compile
+```
+
+If you do not:
+
+* **After adding it** — token names and identifiers are still unknown currencies.
+
+* **After removing it** — `Money.new/3` and `Money.parse/2` can raise an `UndefinedFunctionError` for `DigitalToken`, for ordinary currencies too, as in `Money.parse("$1.50")`.
+
+Rebuild in each environment you use, such as `MIX_ENV=test`, and clear any `_build` directory that your CI restores from a cache. The applications of an umbrella share one build of `ex_money`, so add `digital_token` to all of those that use `ex_money`, or to none.
 
 ## Why yet another Money package?
 

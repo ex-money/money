@@ -32,6 +32,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * Without the optional `:digital_token` package, `Money.parse/2`, and `Money.new/3` with a string currency, no longer search the code path for it on every call in `mix` and `iex`. Thanks to @alan for #215.
 
+* The optional `:digital_token` package is checked for only when `ex_money` is compiled. After adding or removing it, run `mix deps.clean ex_money --build`, as [Digital tokens](https://hexdocs.pm/ex_money/readme.html#digital-tokens) explains.
+
 ## Money v6.5.0
 
 This is the changelog for Money v6.5.0 released on December 16th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

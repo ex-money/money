@@ -14,6 +14,8 @@ Money 6.5.0 requires Localize 1.14 or later, where Money 6.4.0 accepted Localize
 mix deps.update ex_money localize
 ```
 
+Money 6.6.0 checks for the optional `:digital_token` package when it is compiled, where earlier releases checked each time they ran. Upgrading compiles `ex_money`, so there is nothing to do now. If you add or remove `:digital_token` later, rebuild `ex_money` with `mix deps.clean ex_money --build`; [Digital tokens](readme.html#digital-tokens) in the README explains why.
+
 ## How we checked
 
 The same 21,166 calls were run against Money 6.4.0 and Money 6.5.0, with the same `Decimal` and `Localize` versions. They cover 22 everyday amounts (such as `0`, `1.005`, `19.99`, `-200` and `1234.5678`) in ten currencies with zero to four digits and with cash rounding: USD, JPY, KWD, CHF, DKK, SEK, CAD, CLF, HUF and MRU. Each amount went through every rounding mode, splitting, spreading, arithmetic with integers, decimals and floats, conversion, sums and the predicates. The calls also include invalid arguments, but not subscriptions.

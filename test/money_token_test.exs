@@ -130,57 +130,29 @@ if Code.ensure_loaded?(DigitalToken) do
       end
     end
   end
-end
+else
+  # `Money` is compiled with or without the package, so these run only where
+  # it is not installed, as in the "Without digital_token" CI job.
+  defmodule Money.DigitalToken.AbsentTest do
+    use ExUnit.Case, async: true
 
-# Runs with and without the package. Where it is installed it is taken away
-# from the whole node, so this is not async, as a project that removes it
-# does while `ex_money` stays compiled with it.
-defmodule Money.DigitalToken.AbsentTest do
-  use ExUnit.Case, async: false
-
-  @token_id "4H95J0R2X"
-
-  setup_all do
-    if Code.ensure_loaded?(DigitalToken) do
-      remove_digital_token()
+    test "currencies are read as they are with the package" do
+      assert Money.parse("$1.50", locale: "en") == Money.new(:USD, "1.50")
+      assert Money.new("USD", "1.50") == Money.new(:USD, "1.50")
     end
 
-    refute Code.ensure_loaded?(DigitalToken)
-    :ok
-  end
+    test "a token name is an unknown currency" do
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.new("BTC", 1)
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.new("BTC", "1.5")
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.parse("BTC 1.5", locale: "en")
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.parse("wibble 1", locale: "en")
+    end
 
-  test "currencies are read as they are without the package" do
-    assert Money.parse("$1.50", locale: "en") == Money.new(:USD, "1.50")
-    assert Money.new("USD", "1.50") == Money.new(:USD, "1.50")
-  end
+    test "a money already in a token is written with its identifier" do
+      money = %Money{currency: "4H95J0R2X", amount: Decimal.new("1.5")}
 
-  test "a token name is an unknown currency" do
-    assert {:error, {Money.UnknownCurrencyError, _}} = Money.new("BTC", 1)
-    assert {:error, {Money.UnknownCurrencyError, _}} = Money.new("BTC", "1.5")
-    assert {:error, {Money.UnknownCurrencyError, _}} = Money.parse("BTC 1.5", locale: "en")
-    assert {:error, {Money.UnknownCurrencyError, _}} = Money.parse("wibble 1", locale: "en")
-  end
-
-  test "a money already in a token is written with its identifier" do
-    money = %Money{currency: @token_id, amount: Decimal.new("1.5")}
-
-    assert inspect(money) == ~s|Money.new("4H95J0R2X", "1.5")|
-    assert Money.to_string(money) == {:ok, "4H95J0R2X1.5"}
-  end
-
-  defp remove_digital_token do
-    ebin =
-      :digital_token
-      |> Application.app_dir("ebin")
-      |> String.to_charlist()
-
-    on_exit(fn ->
-      :code.add_pathz(ebin)
-      {:module, DigitalToken} = Code.ensure_loaded(DigitalToken)
-    end)
-
-    true = :code.del_path(ebin)
-    :code.purge(DigitalToken)
-    :code.delete(DigitalToken)
+      assert inspect(money) == ~s|Money.new("4H95J0R2X", "1.5")|
+      assert Money.to_string(money) == {:ok, "4H95J0R2X1.5"}
+    end
   end
 end

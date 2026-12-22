@@ -32,15 +32,23 @@ defmodule Money do
      define the number of fractional digits for a currency and the rounding
      increment where appropriate.
 
+  ### Digital tokens
+
+  Digital tokens (crypto currencies) need the optional package
+  `:digital_token`. Without it, the name or identifier of a token is an
+  unknown currency.
+
+  `Money` checks for the package when it is compiled, not when it runs, and
+  Mix does not recompile `ex_money` when another dependency is added or
+  removed. After adding or removing `:digital_token` in a project that is
+  already built, run `mix deps.clean ex_money --build` and compile again.
+  Otherwise tokens stay unknown after it is added, and functions such as
+  `Money.new/3` and `Money.parse/2` can raise after it is removed. See
+  [Digital tokens](readme.html#digital-tokens) in the README.
+
   """
 
   import Kernel, except: [round: 1, abs: 1]
-
-  # `:digital_token` is an optional dependency. Runtime call sites are all
-  # guarded with `digital_token_available?/0`, but the compiler still
-  # warns about unknown remote calls. Suppress those warnings.
-  @compile {:no_warn_undefined, DigitalToken}
-  @digital_token_modules Enum.filter([DigitalToken], &Localize.Utils.Code.ensure_compiled?/1)
 
   @typedoc """
   A value that can reference a currency. This is either:
@@ -812,40 +820,6 @@ defmodule Money do
     {:error, exception}
   end
 
-  # Currency text that is a digital token name several tokens share says so,
-  # rather than that the currency is unknown.
-  defp currency_text_error(text) do
-    case shared_token_name(text) do
-      {:error, error} -> error
-      _other -> unknown_currency_error(text)
-    end
-  end
-
-  defp shared_token_name(text) do
-    if digital_token_available?() and not Localize.Currency.known_currency_code?(text) do
-      token_id(text, [])
-    else
-      :error
-    end
-  end
-
-  # Currency text may name a digital token, and text that names both a
-  # token and an ISO 4217 currency, as `₮` names Tether and the tugrik, is
-  # refused. Only when the `:digital_token` dependency is present, so
-  # without it nothing is looked up and no text is ambiguous. As before,
-  # tokens are not tried for a fuzzy match.
-  defp put_token_resolver(parse_options, nil) do
-    if digital_token_available?() do
-      Keyword.put(parse_options, :caller_currency, &token_currency/1)
-    else
-      parse_options
-    end
-  end
-
-  defp put_token_resolver(parse_options, _fuzzy) do
-    parse_options
-  end
-
   defp put_default_currency(parse_options, default) when default in [nil, false] do
     parse_options
   end
@@ -854,89 +828,170 @@ defmodule Money do
     Keyword.put(parse_options, :default_currency, default)
   end
 
-  # An ISO 4217 code names its currency, as it does to `Money.new/3`, even
-  # where a digital token has the same short name: 20 of them do, among
-  # them `EUR`, `MNT` and `NOK`. Other text, such as a symbol, that names
-  # both a token and an ISO 4217 currency is refused by Localize.
-  defp token_currency(text) do
-    if Localize.Currency.known_currency_code?(text) do
-      :error
-    else
-      maybe_token(text)
+  # `:digital_token` is an optional dependency, so everything that calls it
+  # is compiled only where it is present. Without it no text names a token.
+  # Mix does not recompile `ex_money` when a project adds or removes it, so
+  # the project has to: see "Digital tokens" in the README.
+  if Code.ensure_loaded?(DigitalToken) do
+    # Currency text that is a digital token name several tokens share says so,
+    # rather than that the currency is unknown.
+    defp currency_text_error(text) do
+      case shared_token_name(text) do
+        {:error, error} -> error
+        _other -> unknown_currency_error(text)
+      end
     end
-  end
 
-  # Currency text that names a digital token by its id, its name or its
-  # symbol. The symbol is the one `to_string/2` writes, so "₿1.234" parses
-  # back.
-  defp maybe_token(text) do
-    if digital_token_available?() do
+    defp shared_token_name(text) do
+      if Localize.Currency.known_currency_code?(text) do
+        :error
+      else
+        token_id(text, [])
+      end
+    end
+
+    # Currency text may name a digital token, and text that names both a
+    # token and an ISO 4217 currency, as `₮` names Tether and the tugrik, is
+    # refused. As before, tokens are not tried for a fuzzy match.
+    defp put_token_resolver(parse_options, nil) do
+      Keyword.put(parse_options, :caller_currency, &token_currency/1)
+    end
+
+    defp put_token_resolver(parse_options, _fuzzy) do
+      parse_options
+    end
+
+    # An ISO 4217 code names its currency, as it does to `Money.new/3`, even
+    # where a digital token has the same short name: 20 of them do, among
+    # them `EUR`, `MNT` and `NOK`. Other text, such as a symbol, that names
+    # both a token and an ISO 4217 currency is refused by Localize.
+    defp token_currency(text) do
+      if Localize.Currency.known_currency_code?(text) do
+        :error
+      else
+        maybe_token(text)
+      end
+    end
+
+    # Currency text that names a digital token by its id, its name or its
+    # symbol. The symbol is the one `to_string/2` writes, so "₿1.234" parses
+    # back.
+    defp maybe_token(text) do
       case token_id(text, []) do
         {:ok, token_id} -> {:ok, token_id}
         {:error, _shared_name} -> :error
         :error -> token_by_symbol(text)
       end
-    else
-      :error
     end
-  end
 
-  # A token identifier names its token. A name names a token when one token
-  # alone has it, or one native token among those that do: "BTC" is Bitcoin,
-  # though wrapped bitcoins on other chains share the name. Otherwise it
-  # names none rather than whichever is first in digital_token's index:
-  # "ETH" names thirteen native tokens and "USDT" one per chain.
-  defp token_id(name, options) do
-    case apply(DigitalToken, :validate_token, [name, options]) do
-      {:ok, ^name} -> {:ok, name}
-      {:ok, _first_of_its_name} -> one_token(name, Keyword.get(options, :dti_type))
-      {:error, _unknown} -> :error
+    # A token identifier names its token. A name names a token when one token
+    # alone has it, or one native token among those that do: "BTC" is Bitcoin,
+    # though wrapped bitcoins on other chains share the name. Otherwise it
+    # names none rather than whichever is first in digital_token's index:
+    # "ETH" names thirteen native tokens and "USDT" one per chain.
+    defp token_id(name, options) do
+      case DigitalToken.validate_token(name, options) do
+        {:ok, ^name} -> {:ok, name}
+        {:ok, _first_of_its_name} -> one_token(name, Keyword.get(options, :dti_type))
+        {:error, _unknown} -> :error
+      end
     end
-  end
 
-  defp one_token(name, dti_type) do
-    candidates = token_candidates(name, dti_type)
-    natives = for {token_id, :native} <- candidates, do: token_id
-    one_token(candidates, natives, name)
-  end
+    defp one_token(name, dti_type) do
+      candidates = token_candidates(name, dti_type)
+      natives = for {token_id, :native} <- candidates, do: token_id
+      one_token(candidates, natives, name)
+    end
 
-  defp one_token([{token_id, _type}], _natives, _name) do
-    {:ok, token_id}
-  end
+    defp one_token([{token_id, _type}], _natives, _name) do
+      {:ok, token_id}
+    end
 
-  defp one_token(_candidates, [token_id], _name) do
-    {:ok, token_id}
-  end
+    defp one_token(_candidates, [token_id], _name) do
+      {:ok, token_id}
+    end
 
-  defp one_token(candidates, _natives, name) do
-    {:error, shared_token_name_error(name, length(candidates))}
-  end
+    defp one_token(candidates, _natives, name) do
+      {:error, shared_token_name_error(name, length(candidates))}
+    end
 
-  defp token_candidates(name, nil) do
-    apply(DigitalToken, :search, [name])
-  end
+    defp token_candidates(name, nil) do
+      DigitalToken.search(name)
+    end
 
-  defp token_candidates(name, dti_type) do
-    apply(DigitalToken, :search, [name, dti_type])
-  end
+    defp token_candidates(name, dti_type) do
+      DigitalToken.search(name, dti_type)
+    end
 
-  defp shared_token_name_error(name, count) do
-    {Money.UnknownCurrencyError,
-     "The currency #{inspect(name)} names #{count} digital tokens, " <>
-       "so it is not read as any one of them"}
-  end
+    defp shared_token_name_error(name, count) do
+      {Money.UnknownCurrencyError,
+       "The currency #{inspect(name)} names #{count} digital tokens, " <>
+         "so it is not read as any one of them"}
+    end
 
-  # No two tokens share a symbol in the data. Were two ever to, the symbol
-  # would name neither rather than one of them by chance.
-  defp token_by_symbol(text) do
-    token_ids =
-      for {token_id, symbol} <- apply(DigitalToken, :symbols, []),
-          symbol == text,
-          do: token_id
+    # No two tokens share a symbol in the data. Were two ever to, the symbol
+    # would name neither rather than one of them by chance.
+    defp token_by_symbol(text) do
+      token_ids =
+        for {token_id, symbol} <- DigitalToken.symbols(),
+            symbol == text,
+            do: token_id
 
-    case token_ids do
-      [token_id] -> {:ok, token_id}
-      _none_or_several -> :error
+      case token_ids do
+        [token_id] -> {:ok, token_id}
+        _none_or_several -> :error
+      end
+    end
+
+    defp digital_token?(currency) do
+      match?({:ok, _token_id}, token_id(currency, []))
+    end
+
+    defp digital_token_symbol(token_id) do
+      Map.get(DigitalToken.symbols(), token_id) || digital_token_short_name(token_id)
+    end
+
+    @doc false
+    @spec digital_token_short_name(String.t()) :: String.t()
+    def digital_token_short_name(token_id) do
+      case DigitalToken.short_name(token_id) do
+        {:ok, name} -> name
+        _no_name -> token_id
+      end
+    end
+
+    defp validate_digital_token(currency_code, options, original_error) do
+      case token_id(currency_code, options) do
+        {:ok, token_id} -> {:ok, token_id}
+        {:error, _shared_name} = error -> error
+        :error -> {:error, original_error}
+      end
+    end
+  else
+    defp currency_text_error(text) do
+      unknown_currency_error(text)
+    end
+
+    defp put_token_resolver(parse_options, _fuzzy) do
+      parse_options
+    end
+
+    defp digital_token?(_currency) do
+      false
+    end
+
+    defp digital_token_symbol(token_id) do
+      token_id
+    end
+
+    @doc false
+    @spec digital_token_short_name(String.t()) :: String.t()
+    def digital_token_short_name(token_id) do
+      token_id
+    end
+
+    defp validate_digital_token(_currency_code, _options, original_error) do
+      {:error, original_error}
     end
   end
 
@@ -1105,22 +1160,6 @@ defmodule Money do
     case Keyword.get(options, :format) do
       :long -> Keyword.put(options, :format, :currency_long)
       _ -> options
-    end
-  end
-
-  defp digital_token_symbol(token_id) when is_binary(token_id) do
-    if digital_token_available?() do
-      symbols = apply(DigitalToken, :symbols, [])
-      Map.get(symbols, token_id) || digital_token_short_name(token_id)
-    else
-      token_id
-    end
-  end
-
-  defp digital_token_short_name(token_id) do
-    case apply(DigitalToken, :short_name, [token_id]) do
-      {:ok, name} -> name
-      _ -> token_id
     end
   end
 
@@ -4159,33 +4198,6 @@ defmodule Money do
     {Money.UnknownCurrencyError, "The currency #{inspect(currency)} is not known."}
   end
 
-  # Whether the optional `:digital_token` package can be called. Both checks
-  # are needed. Without the package the compile-time list is empty, so nothing
-  # is asked, where in interactive mode (mix and iex) `Code.ensure_loaded?/1`
-  # searches the code path on every call. With it the runtime check still has
-  # to ask, since Mix does not recompile `ex_money` when a project removes
-  # `:digital_token`, or when an umbrella application without it shares a
-  # build with one that has it. It is a list rather than a boolean because a
-  # constant here is reported as an unreachable branch, by dialyzer with the
-  # package and by the compiler without it.
-  @doc false
-  @spec digital_token_available?() :: boolean()
-  def digital_token_available? do
-    Enum.any?(@digital_token_modules, &Code.ensure_loaded?/1)
-  end
-
-  defp validate_digital_token(currency_code, options, original_error) do
-    if digital_token_available?() do
-      case token_id(currency_code, options) do
-        {:ok, token_id} -> {:ok, token_id}
-        {:error, _shared_name} = error -> error
-        :error -> {:error, original_error}
-      end
-    else
-      {:error, original_error}
-    end
-  end
-
   @doc false
   @spec unknown_currency_error(any()) :: {module(), String.t()}
   def unknown_currency_error(currency) do
@@ -4377,10 +4389,6 @@ defmodule Money do
       {:error, _no_separators_of_its_own} ->
         Keyword.put(parse_options, :root_separators, digital_token?(currency))
     end
-  end
-
-  defp digital_token?(currency) do
-    digital_token_available?() and match?({:ok, _token_id}, token_id(currency, []))
   end
 
   defp separators_currency(currency, locale) do

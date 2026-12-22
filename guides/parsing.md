@@ -35,7 +35,7 @@ The currency may come before or after the amount, with or without a space betwee
 
 * **A name, singular or plural** — `"100 euros"` in `en`, `"dollar australien 12346"` in `fr`. Names are matched in any case.
 
-* **A digital token** — when the optional `:digital_token` dependency is installed, by its short name, long name or symbol: `"BTC 1.5"`, `"₿1.5"`. A name is read when one token alone has it, or one native token among those that do: `"BTC"` is Bitcoin, though wrapped bitcoins on other chains share the name.
+* **A digital token** — when the optional [`:digital_token`](readme.html#digital-tokens) dependency is installed, by its short name, long name or symbol: `"BTC 1.5"`, `"₿1.5"`. A name is read when one token alone has it, or one native token among those that do: `"BTC"` is Bitcoin, though wrapped bitcoins on other chains share the name.
 
 Currency text is compared after Unicode NFKC normalization, as CLDR's loose matching asks, so a fullwidth `"＄"` is the dollar and `ja` `"¥1000"` is the yen, which `ja` writes `"￥"`.
 
