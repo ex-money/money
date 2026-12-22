@@ -39,6 +39,22 @@ defmodule Money.ExchangeRates.RetrieverTest do
     def store_historic_rates(_rates, _date), do: :ok
   end
 
+  defmodule FetchReporter do
+    @moduledoc false
+    @behaviour Money.ExchangeRates
+
+    @impl true
+    def get_latest_rates(%{retriever_options: %{notify: pid}, retrieve_every: every}) do
+      send(pid, {:latest_rates_retrieved, every})
+      {:ok, %{USD: Decimal.new(1)}}
+    end
+
+    @impl true
+    def get_historic_rates(_date, _config) do
+      {:error, {Money.ExchangeRateError, "No historic rates"}}
+    end
+  end
+
   setup do
     Application.put_env(:ex_money, :exchange_rates_http_client, Money.ExchangeRatesHttpMock)
     start_supervised!(Retriever)
@@ -209,6 +225,51 @@ defmodule Money.ExchangeRates.RetrieverTest do
       assert running.log_levels == new_log_levels
       assert running.api_module == config.api_module
       assert running.cache_module == config.cache_module
+    end
+  end
+
+  describe "reconfigure/2 while a retrieval is scheduled" do
+    setup do
+      config = %{
+        Money.ExchangeRates.default_config()
+        | api_module: FetchReporter,
+          retriever_options: %{notify: self()}
+      }
+
+      {:ok, config: config}
+    end
+
+    test "to :never keeps the retriever running and retrieves no more", %{config: config} do
+      {name, pid} = start_named(%{config | retrieve_every: 20})
+      ref = Process.monitor(pid)
+
+      Retriever.reconfigure(name, %{config | retrieve_every: :never})
+
+      refute_receive {:DOWN, ^ref, :process, ^pid, _reason}, 100
+      refute_received {:latest_rates_retrieved, :never}
+    end
+
+    test "to another interval retrieves once rather than twice", %{config: config} do
+      {name, _pid} = start_named(%{config | retrieve_every: 20})
+
+      Retriever.reconfigure(name, %{config | retrieve_every: 60_000})
+
+      assert_receive {:latest_rates_retrieved, 60_000}
+      refute_receive {:latest_rates_retrieved, 60_000}, 100
+    end
+
+    test "ignores a retrieval that fired before the reconfigure could cancel it",
+         %{config: config} do
+      {name, pid} = start_named(%{config | retrieve_every: 60_000})
+      assert_receive {:latest_rates_retrieved, 60_000}
+      %{latest_rates_timer: timer} = :sys.get_state(pid)
+
+      Retriever.reconfigure(name, %{config | retrieve_every: :never})
+
+      assert capture_log(fn ->
+               send(pid, {:timeout, timer, :scheduled_latest_rates_fetch})
+               :sys.get_state(pid)
+             end) == ""
     end
   end
 

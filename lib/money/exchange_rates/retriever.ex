@@ -402,12 +402,14 @@ defmodule Money.ExchangeRates.Retriever do
   def init(%{config: config, name: name} = state) do
     :erlang.process_flag(:trap_exit, true)
     cache = call_cache_module(config, :init, [name])
-    state = Map.put(state, :cache, cache)
 
-    if is_integer(config.retrieve_every) do
-      log(config, :info, log_init_message(config.retrieve_every))
-      schedule_latest_rates_fetch(0)
-    end
+    latest_rates_timer =
+      if is_integer(config.retrieve_every) do
+        log(config, :info, log_init_message(config.retrieve_every))
+        schedule_latest_rates_fetch(0)
+      end
+
+    state = Map.merge(state, %{cache: cache, latest_rates_timer: latest_rates_timer})
 
     if config.preload_historic_rates do
       log(config, :info, "Preloading historic rates for #{inspect(config.preload_historic_rates)}")
@@ -454,6 +456,7 @@ defmodule Money.ExchangeRates.Retriever do
   @impl true
   def handle_call({:reconfigure, new_configuration}, _from, state) do
     call_cache_module(state.config, :terminate, [state.cache])
+    if state.latest_rates_timer, do: Process.cancel_timer(state.latest_rates_timer)
     {:ok, new_state} = init(%{config: new_configuration, name: state.name})
     {:reply, new_state.config, new_state}
   end
@@ -474,9 +477,17 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   @impl true
-  def handle_info(:scheduled_latest_rates_fetch, state) do
+  def handle_info(
+        {:timeout, timer, :scheduled_latest_rates_fetch},
+        %{latest_rates_timer: timer} = state
+      ) do
     fetch_latest_rates(state)
-    schedule_latest_rates_fetch(state.config.retrieve_every)
+    next_timer = schedule_latest_rates_fetch(state.config.retrieve_every)
+    {:noreply, %{state | latest_rates_timer: next_timer}}
+  end
+
+  @impl true
+  def handle_info({:timeout, _timer, :scheduled_latest_rates_fetch}, state) do
     {:noreply, state}
   end
 
@@ -637,7 +648,7 @@ defmodule Money.ExchangeRates.Retriever do
   end
 
   defp schedule_latest_rates_fetch(delay_ms) when is_integer(delay_ms) do
-    Process.send_after(self(), :scheduled_latest_rates_fetch, delay_ms)
+    :erlang.start_timer(delay_ms, self(), :scheduled_latest_rates_fetch)
   end
 
   defp schedule_historic_rates_preload(%Date.Range{} = date_range, state) do
