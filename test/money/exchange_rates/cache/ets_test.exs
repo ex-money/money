@@ -59,6 +59,18 @@ defmodule Money.ExchangeRates.Cache.EtsTest do
       assert Ets.historic_rates(cache, ~D[2099-12-31]) ==
                {:error, {Money.ExchangeRateError, "No exchange rates for 2099-12-31 were found"}}
     end
+
+    test "returns stored rates for a DateTime", %{cache: cache} do
+      Ets.store_historic_rates(cache, @rates, ~U[2099-01-01 10:00:00.000000Z])
+      assert Ets.historic_rates(cache, ~U[2099-01-01 10:00:00.000000Z]) == {:ok, @rates}
+    end
+
+    test "returns an error for an unstored DateTime", %{cache: cache} do
+      assert Ets.historic_rates(cache, ~U[2099-01-01 11:00:00.000000Z]) ==
+               {:error,
+                {Money.ExchangeRateError,
+                 "No exchange rates for 2099-01-01 11:00:00.000000Z were found"}}
+    end
   end
 
   describe "last_updated/1" do

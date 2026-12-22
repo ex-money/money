@@ -118,7 +118,8 @@ defmodule Money.ExchangeRates do
   Invoked to return the historic exchange rates from the configured
   exchange rate retrieval service.
 
-  * `date` is a `Date.t()` used to identify the date for which rates are requested
+  * `date` is a `Date.t()` used to identify the date for which rates are requested,
+    or a `DateTime.t()` that starts a period returned by `c:historic_rates_period/2`
 
   * `config` is an `%Money.ExchangeRates.Config{}` struct
 
@@ -126,8 +127,30 @@ defmodule Money.ExchangeRates do
   rates are unchanged since the last retrieval, or `{:error, reason}`.
 
   """
-  @callback get_historic_rates(Date.t(), config :: Money.ExchangeRates.Config.t()) ::
+  @callback get_historic_rates(Date.t() | DateTime.t(), config :: Money.ExchangeRates.Config.t()) ::
               {:ok, t() | :not_modified} | {:error, {module(), binary} | binary}
+
+  @doc """
+  Invoked to return the period whose historic exchange rates apply
+  at a given moment.
+
+  This callback is optional. When a service implements it, a `DateTime.t()`
+  given to `historic_rates/1`, or a range of them given to
+  `Money.ExchangeRates.Retriever.historic_rates/2`, has its rates requested
+  from `c:get_historic_rates/2` with the start of each period and cached for
+  the whole period. Without it, a `DateTime.t()` is taken by its date.
+
+  * `datetime` is a `DateTime.t()` in UTC
+
+  * `config` is an `%Money.ExchangeRates.Config{}` struct
+
+  Returns `{start, finish}`, the period from `start` up to but not
+  including `finish` that contains `datetime`, such as its hour for
+  hourly rates. `finish` is where the next period starts.
+
+  """
+  @callback historic_rates_period(DateTime.t(), config :: Money.ExchangeRates.Config.t()) ::
+              {start :: DateTime.t(), finish :: DateTime.t()}
 
   @doc """
   Given the default configuration, returns an updated configuration at runtime
@@ -144,7 +167,7 @@ defmodule Money.ExchangeRates do
 
   """
   @callback init(config :: Money.ExchangeRates.Config.t()) :: Money.ExchangeRates.Config.t()
-  @optional_callbacks init: 1
+  @optional_callbacks init: 1, historic_rates_period: 2
 
   alias Money.ExchangeRates.Retriever
 
@@ -285,7 +308,9 @@ defmodule Money.ExchangeRates do
 
   * `date` is a `t:Date.t/0` or any date-compatible map or struct
     (`t:Calendar.date/0`) in the `Calendar.ISO` calendar, or a
-    `t:Date.Range.t/0`.
+    `t:Date.Range.t/0`. A `t:DateTime.t/0` is taken by the period
+    containing it if the configured API module implements
+    `c:historic_rates_period/2`.
 
   ### Returns
 

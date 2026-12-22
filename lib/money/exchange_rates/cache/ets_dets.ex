@@ -19,11 +19,11 @@ defmodule Money.ExchangeRates.Cache.EtsDets do
       end
 
       @impl Money.ExchangeRates.Cache
-      def historic_rates(cache, %Date{calendar: Calendar.ISO} = date) do
+      def historic_rates(cache, %struct{calendar: Calendar.ISO} = date)
+          when struct in [Date, DateTime] do
         case get(cache, date) do
           nil ->
-            {:error,
-             {Money.ExchangeRateError, "No exchange rates for #{Date.to_string(date)} were found"}}
+            {:error, {Money.ExchangeRateError, "No exchange rates for #{date} were found"}}
 
           rates ->
             {:ok, rates}
