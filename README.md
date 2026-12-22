@@ -41,7 +41,7 @@ How is this opinion expressed?
 
 ## Upgrading from 6.4.0
 
-Most applications see no change. Cash rounding, `Money.put_fraction/2`, `Money.split/3` of a negative amount and invalid arguments behave differently; the [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html) shows what to expect and how to check your code.
+Most applications see no change. Cash rounding, `Money.put_fraction/2`, `Money.split/3` of a negative amount, invalid arguments, and the billing days and credits of `Money.Subscription` behave differently; the [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html) shows what to expect and how to check your code.
 
 ## Migration from 5.x to 6.0
 

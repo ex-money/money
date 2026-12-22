@@ -1,6 +1,8 @@
 # Upgrading from Money 6.4.0
 
-Most applications will see no change at all. This release makes Money exact and deterministic at its edges: amounts that need more than one rounding, very wide amounts, negative amounts that are split, and input that is not a money. In ordinary use, adding, subtracting, multiplying, dividing, comparing, converting and formatting give the same results as Money 6.4.0.
+Most applications will see no change at all. Money 6.5.0 makes Money exact and deterministic at its edges: amounts that need more than one rounding, very wide amounts, negative amounts that are split, and input that is not a money. In ordinary use, adding, subtracting, multiplying, dividing, comparing, converting and formatting give the same results as Money 6.4.0.
+
+Money 6.6.0 corrects the billing days and credits of `Money.Subscription`. If you bill with it, read [Subscriptions](#subscriptions) before you upgrade.
 
 This guide says what to expect, where a result is different, and how to check your own code.
 
@@ -14,7 +16,7 @@ mix deps.update ex_money localize
 
 ## How we checked
 
-The same 21,166 calls were run against Money 6.4.0 and against this release, with the same `Decimal` and `Localize` versions. They cover 22 everyday amounts (such as `0`, `1.005`, `19.99`, `-200` and `1234.5678`) in ten currencies with zero to four digits and with cash rounding: USD, JPY, KWD, CHF, DKK, SEK, CAD, CLF, HUF and MRU. Each amount went through every rounding mode, splitting, spreading, arithmetic with integers, decimals and floats, conversion, sums and the predicates. The calls also include invalid arguments.
+The same 21,166 calls were run against Money 6.4.0 and Money 6.5.0, with the same `Decimal` and `Localize` versions. They cover 22 everyday amounts (such as `0`, `1.005`, `19.99`, `-200` and `1234.5678`) in ten currencies with zero to four digits and with cash rounding: USD, JPY, KWD, CHF, DKK, SEK, CAD, CLF, HUF and MRU. Each amount went through every rounding mode, splitting, spreading, arithmetic with integers, decimals and floats, conversion, sums and the predicates. The calls also include invalid arguments, but not subscriptions.
 
 What the comparison found:
 
@@ -84,6 +86,118 @@ iex> Money.spread(Money.new(:DKK, "1.749"), 3, currency_digits: :cash)
 ```
 
 Money 6.4.0 returned shares of DKK 1.00, 0.50 and 0.50, which add up to 2.00. Where a remainder is shared out, the share that receives it can differ from Money 6.4.0. Without cash rounding the shares are the same, except that a zero share of a negative amount is now `0` rather than `-0`.
+
+## Subscriptions
+
+These changes are in Money 6.6.0, and matter only if you use `Money.Subscription`. Money 6.4.0 behaves as Money 6.5.0 does in every example here.
+
+### Billing days are kept
+
+A monthly plan that starts on the 29th, 30th or 31st is billed on the last day of a shorter month and returns to its own day afterwards. `Money.Subscription.current_interval_start_date/2` used to stay on the 28th once it had passed through February.
+
+```elixir
+iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month)
+iex> subscription = Money.Subscription.new!(plan, ~D[2026-01-31])
+iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-03-15])
+~D[2026-02-28]
+iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-04-05])
+~D[2026-03-31]
+```
+
+Money 6.5.0 returned March 28th for April 5th. A yearly plan from February 29th is billed on February 28th in other years, where Money 6.5.0 gave the invalid date February 29th, 2025:
+
+```elixir
+iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 100), :year)
+iex> Money.Subscription.next_interval_starts(plan, ~D[2024-02-29])
+~D[2025-02-28]
+```
+
+**Check this before you upgrade if your application charges when the interval start date changes.** A customer billed on March 28th by Money 6.5.0 has an interval that starts on March 31st in Money 6.6.0. Code that takes a start date it has not seen as a reason to charge would charge that customer twice. Find the subscriptions that started on the 29th, 30th or 31st, including yearly ones that started on February 29th, and treat the corrected date as the interval you have already billed.
+
+If you store the start of the current interval and pass it to `next_interval_starts/3`, `plan_days/3`, `days_remaining/4` or `change_plan/3` with a plan, pass the date the customer's plan first started as `:first_interval_started`. The billing day cannot be read from February 28th alone:
+
+```elixir
+iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month)
+iex> Money.Subscription.next_interval_starts(plan, ~D[2026-02-28])
+~D[2026-03-28]
+iex> Money.Subscription.next_interval_starts(plan, ~D[2026-02-28], first_interval_started: ~D[2026-01-31])
+~D[2026-03-31]
+```
+
+### Credits are measured over the interval that was paid for
+
+When a plan changes within an interval, `Money.Subscription.change_plan/3` credits the days that are left. It now divides by the days in the current interval, where it divided by the days in an interval starting on the date of the change. Monthly and yearly plans are affected when those lengths differ.
+
+```elixir
+iex> current = Money.Subscription.Plan.new!(Money.new(:USD, 31), :month)
+iex> new = Money.Subscription.Plan.new!(Money.new(:USD, 62), :month)
+iex> {:ok, change} =
+...>   Money.Subscription.change_plan(current, new,
+...>     current_interval_started: ~D[2026-01-15],
+...>     effective: ~D[2026-01-31]
+...>   )
+iex> change.credit_amount
+Money.new(:USD, "15.00")
+iex> change.first_billing_amount
+Money.new(:USD, "47.00")
+```
+
+The interval from January 15th has 31 days, of which 15 are left. Money 6.5.0 credited USD 16.61 and billed USD 45.39.
+
+### Credits are rounded once
+
+The credit is rounded once, from its exact value, and so are the days it pays for with `prorate: :period`. The default rounding mode is `:up`, so rounding twice could add a cent or a day.
+
+```elixir
+iex> plan = Money.Subscription.Plan.new!(Money.new(:USD, 35), :day, 30)
+iex> {:ok, change} =
+...>   Money.Subscription.change_plan(plan, plan,
+...>     current_interval_started: ~D[2026-01-01],
+...>     effective: ~D[2026-01-28],
+...>     prorate: :period
+...>   )
+iex> {change.credit_amount, change.credit_days_applied}
+{Money.new(:USD, "3.50"), 3}
+```
+
+Three days are left, and three are credited. Money 6.5.0 returned USD 3.51 and 4 days.
+
+### The new plan is billed on the day it starts
+
+A plan changed on one of its billing days keeps its billing day. A plan changed within an interval is billed from then on by the day of the change:
+
+```elixir
+iex> current = Money.Subscription.Plan.new!(Money.new(:USD, 28), :month)
+iex> new = Money.Subscription.Plan.new!(Money.new(:USD, 56), :month)
+iex> subscription = Money.Subscription.new!(current, ~D[2026-01-31])
+iex> {:ok, subscription} =
+...>   Money.Subscription.change_plan(subscription, new,
+...>     effective: ~D[2026-02-10],
+...>     today: ~D[2026-02-10]
+...>   )
+iex> [{change, _plan} | _older] = subscription.plans
+iex> change.next_interval_starts
+~D[2026-03-10]
+```
+
+Money 6.5.0 gave March 31st for the next interval.
+
+### Free plans and `:credit_period_ends`
+
+No number of free days uses up a credit, so `prorate: :period` returns an error for a new plan with a price of zero, where Money 6.5.0 raised. Use `prorate: :price`, which carries the credit forward.
+
+```elixir
+iex> current = Money.Subscription.Plan.new!(Money.new(:USD, 35), :day, 30)
+iex> free = Money.Subscription.Plan.new!(Money.new(:USD, 0), :day, 30)
+iex> Money.Subscription.change_plan(current, free,
+...>   current_interval_started: ~D[2026-01-01],
+...>   effective: ~D[2026-01-28],
+...>   prorate: :period
+...> )
+{:error, {Money.Subscription.PlanError, "Cannot apply a credit as days of a plan with a price of zero. Use `prorate: :price`"}}
+```
+
+`:credit_period_ends` in the `t:Money.Subscription.Change.t/0` is `nil` when no days are credited, where it was the day before the change.
 
 ## Same value, different digits
 
@@ -167,4 +281,8 @@ Most applications need no change. These searches find the code that may:
 
 * **`==` or a pattern match on a computed `%Money{}`** — compare with `Money.equal?/2`, or round first.
 
-The [changelog](https://hexdocs.pm/ex_money/changelog.html) lists every fix in this release.
+* **`current_interval_start_date(` and `next_interval_starts(`** — plans that started on the 29th, 30th or 31st have different dates, so check that no interval is billed twice.
+
+* **`change_plan(`** — credits and the next billing date can differ, and `credit_period_ends` can be `nil`.
+
+The [changelog](https://hexdocs.pm/ex_money/changelog.html) lists every fix in both releases.
