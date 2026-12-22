@@ -109,6 +109,7 @@ defmodule MoneySpreadIntegerTest do
              ]
   end
 
+  @tag :digital_token
   test "Money.spread/3 spreads a digital token to 34 digits, with no remainder" do
     token = Money.new("Q9PB7XDNF", 10)
     shares = Money.spread(token, 3)

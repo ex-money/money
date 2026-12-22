@@ -43,13 +43,13 @@ jobs:
           - elixir: "1.19.7-otp-27"
             otp: "27.3.4.21"
           - elixir: "1.19.7-otp-28"
-            otp: "28.5.0.10"
+            otp: "28.5.0.11"
           - elixir: "1.20.5-otp-27"
             otp: "27.3.4.21"
           - elixir: "1.20.5-otp-28"
-            otp: "28.5.0.10"
+            otp: "28.5.0.11"
           - elixir: "1.20.5-otp-29"
-            otp: "29.2"
+            otp: "29.2.1"
             lint: true
     steps:
       - name: Checkout
@@ -132,11 +132,11 @@ jobs:
         include:
           - name: latest
             elixir: "1.20.5-otp-29"
-            otp: "29.2"
+            otp: "29.2.1"
             decimal: ""
           - name: Decimal 3.1
             elixir: "1.20.5-otp-29"
-            otp: "29.2"
+            otp: "29.2.1"
             decimal: "~> 3.1.0"
     steps:
       - name: Checkout
@@ -164,6 +164,44 @@ jobs:
       - name: Run tests
         run: mix test
 
+  # Every job above has the optional digital_token package, since mix.exs
+  # declares it. This one takes it out, as a consumer that does not add it
+  # has it, so a call that needs the package without checking for it fails
+  # CI. The tests tagged :digital_token are excluded by test_helper.exs.
+  without_digital_token:
+    name: "Without digital_token"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - elixir: "1.20.5-otp-29"
+            otp: "29.2.1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+
+      # The last line fails the job if the package is still a dependency,
+      # so a reworded entry in mix.exs cannot make the job test nothing.
+      - name: Remove digital_token
+        run: |
+          sed -i '/{:digital_token, /d' mix.exs
+          mix deps.get
+          mix deps.unlock --unused
+          ! grep digital_token mix.exs mix.lock
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Run tests
+        run: mix test
+
   # Proves the Lynx laws in laws/ (plans/formal-verification.md) with
   # Lean. Only the `:laws` environment declares Lynx, so the jobs above
   # never fetch it or need Lean. Proofs follow the compiled code, so they
@@ -180,7 +218,7 @@ jobs:
       matrix:
         include:
           - elixir: "1.20.5-otp-29"
-            otp: "29.2"
+            otp: "29.2.1"
     steps:
       - name: Checkout
         uses: actions/checkout@v7

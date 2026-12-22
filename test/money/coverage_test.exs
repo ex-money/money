@@ -74,6 +74,7 @@ defmodule Money.CoverageTest do
       assert Money.round(Money.new(:USD, "1.019")) == Money.new(:USD, "1.02")
     end
 
+    @tag :digital_token
     test "leaves a digital token unchanged (no rounding)" do
       money = Money.new("BTC", "1.123456789")
       assert Money.round(money) == money

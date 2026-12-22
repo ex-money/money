@@ -40,7 +40,7 @@ defmodule Money do
   # guarded with `digital_token_available?/0`, but the compiler still
   # warns about unknown remote calls. Suppress those warnings.
   @compile {:no_warn_undefined, DigitalToken}
-  @digital_token Localize.Utils.Code.ensure_compiled?(DigitalToken)
+  @digital_token_modules Enum.filter([DigitalToken], &Localize.Utils.Code.ensure_compiled?/1)
 
   @typedoc """
   A value that can reference a currency. This is either:
@@ -4160,16 +4160,18 @@ defmodule Money do
   end
 
   # Whether the optional `:digital_token` package can be called. Both checks
-  # are needed. Without the package the compile-time one answers `false` at
-  # once, where in interactive mode (mix and iex) `Code.ensure_loaded?/1`
-  # searches the code path on every call. With it the runtime one still has
+  # are needed. Without the package the compile-time list is empty, so nothing
+  # is asked, where in interactive mode (mix and iex) `Code.ensure_loaded?/1`
+  # searches the code path on every call. With it the runtime check still has
   # to ask, since Mix does not recompile `ex_money` when a project removes
   # `:digital_token`, or when an umbrella application without it shares a
-  # build with one that has it.
+  # build with one that has it. It is a list rather than a boolean because a
+  # constant here is reported as an unreachable branch, by dialyzer with the
+  # package and by the compiler without it.
   @doc false
   @spec digital_token_available?() :: boolean()
   def digital_token_available? do
-    @digital_token and Code.ensure_loaded?(DigitalToken)
+    Enum.any?(@digital_token_modules, &Code.ensure_loaded?/1)
   end
 
   defp validate_digital_token(currency_code, options, original_error) do
