@@ -456,7 +456,7 @@ defmodule Money.ExchangeRates.Retriever do
   @impl true
   def handle_call({:reconfigure, new_configuration}, _from, state) do
     call_cache_module(state.config, :terminate, [state.cache])
-    if state.latest_rates_timer, do: Process.cancel_timer(state.latest_rates_timer)
+    cancel_latest_rates_fetch(state.latest_rates_timer)
     {:ok, new_state} = init(%{config: new_configuration, name: state.name})
     {:reply, new_state.config, new_state}
   end
@@ -649,6 +649,18 @@ defmodule Money.ExchangeRates.Retriever do
 
   defp schedule_latest_rates_fetch(delay_ms) when is_integer(delay_ms) do
     :erlang.start_timer(delay_ms, self(), :scheduled_latest_rates_fetch)
+  end
+
+  # A retriever with `retrieve_every: :never` has no timer to cancel. A timer
+  # that has already fired leaves its message in the mailbox, which
+  # `handle_info/2` ignores because its reference is no longer the current one.
+  defp cancel_latest_rates_fetch(nil) do
+    :ok
+  end
+
+  defp cancel_latest_rates_fetch(timer) when is_reference(timer) do
+    Process.cancel_timer(timer)
+    :ok
   end
 
   defp schedule_historic_rates_preload(%Date.Range{} = date_range, state) do

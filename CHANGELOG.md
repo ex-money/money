@@ -14,6 +14,8 @@ This is the changelog for Money v6.5.1, which is not yet released. For older cha
 
 * `Money.Subscription.change_plan/3` with `prorate: :period` returns `{:error, {exception, message}}` where it raised for a new plan with a price of zero, as does a current plan of no days. `:credit_period_ends` is `nil` when no days are applied, where it was the day before the change.
 
+* `Money.ExchangeRates.Retriever.reconfigure/2` cancels the scheduled retrieval of the latest rates. A retriever reconfigured to `retrieve_every: :never` no longer crashes when the old timer fires, and one given a new interval no longer retrieves on both. Thanks to @etareduction for #214.
+
 ### Enhancements
 
 * Without the optional `:digital_token` package, `Money.parse/2`, and `Money.new/3` with a string currency, no longer search the code path for it on every call in `mix` and `iex`. Thanks to @alan for #215.
