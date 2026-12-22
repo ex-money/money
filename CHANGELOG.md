@@ -6,6 +6,10 @@
 
 This is the changelog for Money v6.6.0 released on December 22nd, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
 
+The billing days and credits of `Money.Subscription` can differ from earlier releases. The [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html#subscriptions) shows how and what to check in your code.
+
+**Check before upgrading if your application charges when the interval start date changes.** Subscriptions billed on the 29th, 30th or 31st can have a corrected start date for an interval already billed, March 31st where it was March 28th, and must not be charged for it again. The same applies to a plan changed with `prorate: :period`, whose first interval now lasts until its days of credit run out.
+
 ### Bug Fixes
 
 * `Money.Subscription.change_plan/3` measures the credit over the days of the current interval, where it used the length of an interval starting on the change date. So 15 of the 31 days from January 15th left on a USD 31 plan credit 15.00 where they credited 16.61.
@@ -17,6 +21,8 @@ This is the changelog for Money v6.6.0 released on December 22nd, 2026. For olde
 * `Money.Subscription` keeps the billing day of monthly and yearly plans. A plan from January 31st bills on March 31st after February 28th (was March 28th), and `next_interval_starts/3` gives February 28th, 2025 for a yearly plan from February 29th, 2024, where it gave an invalid date.
 
 * `Money.Subscription.change_plan/3` bills a plan changed within an interval on the day of the change. A plan billed on the 31st and changed on February 10th next bills on March 10th, where it billed on March 31st.
+
+* `Money.Subscription.current_interval_start_date/2` treats an interval extended by `prorate: :period` as one interval, and later ones start from its end. `Money.Subscription.change_plan/3` within it credits the price and the earlier credit, where it lost the credit.
 
 * `Money.Subscription.Plan.new/3` refuses an `interval_count` of zero or less, for which `Money.Subscription.current_interval_start_date/2` never returned. The functions of `Money.Subscription` that change or start a plan return a `Money.Subscription.PlanError` for a map with such a count.
 

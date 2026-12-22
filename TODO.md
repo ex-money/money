@@ -4,8 +4,6 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Open
 
-* [ ] **Recognise the extended interval after `prorate: :period`** — `Money.Subscription.current_interval_start_date/2` ignores the days of credit in the change, so a plan from January 15th extended to March 4th is said to start an interval on February 15th. It needs a decision on what a second change within that interval credits.
-
 * [ ] **Decide what an effective date outside the current interval means** — `Money.Subscription.change_plan/3` accepts one, giving a negative credit after the interval's end and a credit above the price before its start.
 
 * [ ] **Return errors from `Money.Subscription.change_plan/3` for bad arguments** — plans in different currencies and an unknown `:prorate` raise `FunctionClauseError`.
@@ -27,6 +25,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 * [ ] **Prove `Money.Financial`** — it computes with floats and `:math.pow/2`, which Lynx treats as opaque. Revive if it moves to decimal arithmetic.
 
 ## Done
+
+* [x] **Recognise the extended interval after `prorate: :period`** — it is one interval, and a second change within it credits the price and the credit that extended it. 2026-12-22, for v6.6.0.
 
 * [x] **Refuse a plan interval of no days** — a plan's count of intervals is a positive integer wherever a plan is given, so no subscription function loops for ever. 2026-12-22, for v6.6.0.
 

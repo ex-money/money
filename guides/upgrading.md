@@ -182,6 +182,46 @@ iex> change.next_interval_starts
 
 Money 6.5.0 gave March 31st for the next interval.
 
+### An interval extended by days of credit is one interval
+
+A change with `prorate: :period` extends the first interval of the new plan by the days the credit pays for. `Money.Subscription.current_interval_start_date/2` now keeps to that interval until it ends, and the later intervals start from there:
+
+```elixir
+iex> current = Money.Subscription.Plan.new!(Money.new(:USD, 100), :month)
+iex> new = Money.Subscription.Plan.new!(Money.new(:USD, 50), :month)
+iex> subscription = Money.Subscription.new!(current, ~D[2026-01-01])
+iex> {:ok, subscription} =
+...>   Money.Subscription.change_plan(subscription, new,
+...>     effective: ~D[2026-01-15],
+...>     today: ~D[2026-01-15],
+...>     prorate: :period
+...>   )
+iex> [{change, _plan} | _older] = subscription.plans
+iex> {change.credit_amount, change.credit_days_applied, change.next_interval_starts}
+{Money.new(:USD, "54.84"), 34, ~D[2026-03-21]}
+iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-02-20])
+~D[2026-01-15]
+iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-03-25])
+~D[2026-03-21]
+iex> next = Money.Subscription.Plan.new!(Money.new(:USD, 80), :month)
+iex> {:ok, subscription} =
+...>   Money.Subscription.change_plan(subscription, next,
+...>     effective: ~D[2026-02-20],
+...>     today: ~D[2026-02-20]
+...>   )
+iex> [{second_change, _plan} | _older] = subscription.plans
+iex> second_change.credit_amount
+Money.new(:USD, "46.78")
+```
+
+Money 6.5.0 ignored the days of credit and gave February 15th and March 15th as the interval start dates.
+
+The second change, on February 20th, credits the days left from the price and the credit that paid for them: USD 104.84 over 65 days. Money 6.5.0 counted only the price, over one month.
+
+**Check this before you upgrade** if you use `prorate: :period` and charge when the interval start date changes. Such a customer is next due on the `:next_interval_starts` of the change, March 21st here, but an application on Money 6.5.0 may already have charged on February 15th and March 15th, and would charge again on March 21st. Find the subscriptions with a change whose `:credit_days_applied` is above zero, and settle what was charged before the credit ran out.
+
+Give `change_plan/3` the subscription rather than the plan, since a plan alone does not say that its interval was extended.
+
 ### Free plans and `:credit_period_ends`
 
 No number of free days uses up a credit, so `prorate: :period` returns an error for a new plan with a price of zero, where Money 6.5.0 raised. Use `prorate: :price`, which carries the credit forward.

@@ -616,12 +616,13 @@ defmodule MoneySubscriptionTest do
           current <- [plan("10"), plan("10", :month, 3), plan("10", :year)],
           new <- [plan("20"), plan("20", :month, 2), plan("20", :year), plan("20", :day, 30)],
           days <- [0, 1, 20, 28, 29, 30],
-          effective <- [:next_period, Date.add(started, days)] do
+          effective <- [:next_period, Date.add(started, days)],
+          prorate <- [:price, :period] do
         today = Date.add(started, days)
 
         changed =
           Subscription.new!(current, started)
-          |> Subscription.change_plan!(new, today: today, effective: effective)
+          |> Subscription.change_plan!(new, today: today, effective: effective, prorate: prorate)
 
         {change, _plan} = Subscription.latest_plan(changed)
         next_starts = change.next_interval_starts
@@ -652,6 +653,210 @@ defmodule MoneySubscriptionTest do
       assert Subscription.current_interval_start_date({change, plan("1")}, options) ==
                ~D[2026-05-30]
     end
+  end
+
+  # A plan of USD 100 changed on January 15th to one of USD 50 has a credit
+  # of 54.84, which funds 34 days: one interval of 65 days to March 21st.
+  describe "an interval extended by days of credit" do
+    setup do
+      subscription =
+        Subscription.new!(plan("100"), ~D[2026-01-01])
+        |> extend(plan("50"), ~D[2026-01-15])
+
+      {:ok, subscription: subscription}
+    end
+
+    test "is one interval, and the later ones start from its end", %{subscription: subscription} do
+      for {today, starts} <- [
+            {~D[2026-01-14], ~D[2026-01-01]},
+            {~D[2026-01-15], ~D[2026-01-15]},
+            {~D[2026-02-15], ~D[2026-01-15]},
+            {~D[2026-03-20], ~D[2026-01-15]},
+            {~D[2026-03-21], ~D[2026-03-21]},
+            {~D[2026-04-20], ~D[2026-03-21]},
+            {~D[2026-04-21], ~D[2026-04-21]}
+          ] do
+        assert Subscription.current_interval_start_date(subscription, today: today) == starts
+      end
+
+      changeset = Subscription.latest_plan(subscription)
+
+      assert Subscription.current_interval_start_date(changeset, today: ~D[2026-03-20]) ==
+               ~D[2026-01-15]
+
+      assert Subscription.current_interval_start_date(changeset, today: ~D[2026-04-22]) ==
+               ~D[2026-04-21]
+    end
+
+    test "is credited with its price and the credit that extended it", context do
+      # 104.84 * days left / 65, rounded up.
+      for {today, credit} <- [
+            {~D[2026-01-15], "104.84"},
+            {~D[2026-02-10], "62.91"},
+            {~D[2026-02-20], "46.78"},
+            {~D[2026-03-20], "1.62"}
+          ],
+          prorate <- [:price, :period] do
+        changed =
+          Subscription.change_plan!(context.subscription, plan("80"),
+            today: today,
+            effective: today,
+            prorate: prorate
+          )
+
+        {change, _plan} = Subscription.latest_plan(changed)
+        assert change.credit_amount == Money.new(:USD, credit)
+      end
+    end
+
+    test "is credited as an ordinary interval after it ends", %{subscription: subscription} do
+      changed =
+        Subscription.change_plan!(subscription, plan("80"),
+          today: ~D[2026-03-31],
+          effective: ~D[2026-03-31]
+        )
+
+      {change, _plan} = Subscription.latest_plan(changed)
+
+      # 50 * 21 / 31, of the interval from March 21st to April 21st.
+      assert change.credit_amount == Money.new(:USD, "33.88")
+    end
+
+    test "ends before a plan changed at the next period", %{subscription: subscription} do
+      changed = Subscription.change_plan!(subscription, plan("80"), today: ~D[2026-02-20])
+      {change, _plan} = Subscription.latest_plan(changed)
+
+      assert change.first_interval_starts == ~D[2026-03-21]
+      assert change.next_interval_starts == ~D[2026-04-21]
+      assert Money.zero?(change.credit_amount)
+    end
+
+    test "gives the billing day of the plans after it" do
+      # A credit of 58 funds 58 days of a plan of 31 for 31 days, from
+      # February 1st to March 31st.
+      extended =
+        Subscription.new!(plan("58", :day, 28), ~D[2026-01-01])
+        |> extend(plan("31"), ~D[2026-01-01])
+
+      {change, _plan} = Subscription.latest_plan(extended)
+      assert change.next_interval_starts == ~D[2026-03-31]
+
+      changed = Subscription.change_plan!(extended, plan("8"), today: ~D[2026-02-20])
+      {change, _plan} = Subscription.latest_plan(changed)
+      assert change.first_interval_starts == ~D[2026-03-31]
+      assert change.next_interval_starts == ~D[2026-04-30]
+
+      for subscription <- [extended, changed],
+          {today, starts} <- [
+            {~D[2026-05-01], ~D[2026-04-30]},
+            {~D[2026-06-01], ~D[2026-05-31]},
+            {~D[2027-03-01], ~D[2027-02-28]},
+            {~D[2027-04-01], ~D[2027-03-31]}
+          ] do
+        assert Subscription.current_interval_start_date(subscription, today: today) == starts
+      end
+    end
+
+    test "is not confused with a change prorated by price" do
+      # A credit above, equal to and below the price of the new plan.
+      for price <- ["20", "100", "300"] do
+        changed =
+          Subscription.new!(plan("100"), ~D[2026-01-01])
+          |> Subscription.change_plan!(plan(price),
+            today: ~D[2026-01-01],
+            effective: ~D[2026-01-01]
+          )
+          |> Subscription.change_plan!(plan("80"), today: ~D[2026-01-01], effective: ~D[2026-01-01])
+
+        {change, _plan} = Subscription.latest_plan(changed)
+        assert Money.equal?(change.credit_amount, Money.new(:USD, price))
+      end
+    end
+
+    test "leaves the billing day of its first date to a change on that date" do
+      changed =
+        Subscription.new!(plan("10"), ~D[2026-01-31])
+        |> extend(plan("5"), ~D[2026-02-28])
+        |> Subscription.change_plan!(plan("20"),
+          today: ~D[2026-02-28],
+          effective: ~D[2026-02-28]
+        )
+
+      {change, _plan} = Subscription.latest_plan(changed)
+      assert change.next_interval_starts == ~D[2026-03-31]
+    end
+
+    test "neither loses nor gains value over any number of changes on one day" do
+      for price <- ["0.07", "1", "35", "99.99", "1000"], mode <- [:up, :down, :half_even] do
+        started = ~D[2026-01-31]
+        subscription = Subscription.new!(plan(price), started)
+
+        Enum.reduce(1..6, {subscription, Money.new(:USD, price)}, fn index, {current, value} ->
+          new = plan(Integer.to_string(10 * index))
+
+          changed =
+            Subscription.change_plan!(current, new,
+              today: started,
+              effective: started,
+              prorate: :period,
+              round: mode
+            )
+
+          {change, _plan} = Subscription.latest_plan(changed)
+          assert Money.equal?(change.credit_amount, value)
+
+          {changed, Money.add!(value, new.price)}
+        end)
+      end
+    end
+
+    test "is credited less each day, and never more than was paid", context do
+      total = Money.new(:USD, "104.84")
+
+      credits =
+        for used <- 0..64 do
+          today = Date.add(~D[2026-01-15], used)
+
+          changed =
+            Subscription.change_plan!(context.subscription, plan("80"),
+              today: today,
+              effective: today
+            )
+
+          {change, _plan} = Subscription.latest_plan(changed)
+          change.credit_amount
+        end
+
+      assert hd(credits) == total
+      assert credits == Enum.sort(credits, {:desc, Money})
+      assert credits == Enum.uniq(credits)
+      assert Money.positive?(List.last(credits))
+    end
+
+    test "is read from a change that an application stored" do
+      change = %Change{
+        first_interval_starts: ~D[2026-01-01],
+        next_interval_starts: ~D[2026-03-02],
+        credit_days_applied: 29,
+        credit_amount: Money.new(:USD, "29")
+      }
+
+      subscription = %{plans: [{change, plan("31")}]}
+      options = [today: ~D[2026-01-31], effective: ~D[2026-01-31]]
+
+      assert {:ok, %{plans: [{changed, _plan} | _]}} =
+               Subscription.change_plan(subscription, plan("80"), options)
+
+      assert changed.credit_amount == Money.new(:USD, "30.00")
+
+      broken = %{plans: [{%{change | credit_amount: nil}, plan("31")}]}
+      assert {:error, {_, _}} = Subscription.change_plan(broken, plan("80"), options)
+    end
+  end
+
+  defp extend(subscription, plan, date) do
+    options = [today: date, effective: date, prorate: :period]
+    Subscription.change_plan!(subscription, plan, options)
   end
 
   # Each of these once looped for ever or raised. A plan may be any map, so

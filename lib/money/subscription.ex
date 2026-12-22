@@ -475,7 +475,9 @@ defmodule Money.Subscription do
 
   * The `Date.t` that is the first date of the current interval. A plan
     that starts on the 31st has intervals that start on the last day of
-    a shorter month and on the 31st of a longer one, or
+    a shorter month and on the 31st of a longer one. An interval extended
+    by days of credit is one interval, and the later ones start from the
+    day after it, or
 
   * `{:error, {exception, message}}` if no plan has started, or the plan
     has no valid interval or a count of intervals that is not positive.
@@ -502,9 +504,12 @@ defmodule Money.Subscription do
   def current_interval_start_date(subscription_or_changeset, options \\ [])
 
   def current_interval_start_date(%{plans: plans}, options) do
+    options = Keyword.put_new(options, :today, Date.utc_today())
+
     case Enum.drop_while(plans, &(not current_plan?(&1, options))) do
       [changeset | _older] = started_plans ->
-        options = Keyword.put(options, :first_interval_started, billing_anchor(started_plans))
+        anchor = billing_anchor(started_plans, options[:today])
+        options = Keyword.put(options, :first_interval_started, anchor)
         current_interval_start_date(changeset, options)
 
       [] ->
@@ -513,15 +518,48 @@ defmodule Money.Subscription do
     end
   end
 
-  def current_interval_start_date({%Change{} = change, plan}, options) do
-    options =
-      options
-      |> Keyword.put_new(:today, Date.utc_today())
-      |> Keyword.put_new(:first_interval_started, change_anchor(change))
+  def current_interval_start_date({%Change{} = change, plan} = changeset, options) do
+    options = Keyword.put_new(options, :today, Date.utc_today())
+    anchor = billing_anchor([changeset], options[:today])
+    options = Keyword.put_new(options, :first_interval_started, anchor)
 
     with :ok <- check_plan(plan) do
-      interval_start_date(plan, change.first_interval_starts, options)
+      plan_interval_start_date(change, plan, options)
     end
+  end
+
+  # The first interval of a change that applied days of credit ends when
+  # the change says, and the later ones follow from there.
+  defp plan_interval_start_date(change, plan, options) do
+    if extended_interval?(change, options[:today]) do
+      change.first_interval_starts
+    else
+      interval_start_date(plan, regular_intervals_start(change, options[:today]), options)
+    end
+  end
+
+  # Whether `date` is in a first interval extended by days of credit.
+  defp extended_interval?(change, date) do
+    credit_days?(change) and
+      compare_range(date, change.first_interval_starts, change.next_interval_starts) == :between
+  end
+
+  # The date from which the intervals up to `date` have the plan's length.
+  defp regular_intervals_start(change, date) do
+    if credit_days?(change) and Date.compare(date, change.next_interval_starts) != :lt do
+      change.next_interval_starts
+    else
+      change.first_interval_starts
+    end
+  end
+
+  defp credit_days?(%Change{credit_days_applied: days, next_interval_starts: %{}})
+       when is_integer(days) and days > 0 do
+    true
+  end
+
+  defp credit_days?(_change) do
+    false
   end
 
   # Steps from interval to interval until the one that has today in it.
@@ -544,22 +582,34 @@ defmodule Money.Subscription do
     end
   end
 
-  # The date whose day of the month is the billing day of the first of
-  # `plans`, which are in order from the latest to the oldest. A plan that
-  # started on a billing day of the plan before it has the same anchor, and
-  # one that follows an invalid plan has its own.
-  defp billing_anchor([{change, _plan}]) do
+  # The date whose day of the month is the billing day, on `date`, of the
+  # first of `plans`, which are in order from the latest to the oldest. Days
+  # of credit move it to the day the extended interval ends.
+  defp billing_anchor([{change, _plan} | older], date) do
+    regular_intervals_start = regular_intervals_start(change, date)
+
+    if regular_intervals_start == change.first_interval_starts do
+      starting_anchor(change, older)
+    else
+      regular_intervals_start
+    end
+  end
+
+  # The anchor of a plan when it starts. One that starts on a billing day of
+  # the plan before it has the same anchor, and one that follows an invalid
+  # plan has its own.
+  defp starting_anchor(change, []) do
     change_anchor(change)
   end
 
-  defp billing_anchor([{change, _plan} | [{older_change, older_plan} | _rest] = older]) do
+  defp starting_anchor(change, [{older_change, older_plan} | _rest] = older) do
     started = change.first_interval_starts
-    anchor = billing_anchor(older)
+    anchor = billing_anchor(older, started)
     options = [today: started, first_interval_started: anchor]
 
     billing_day =
       with :ok <- check_plan(older_plan) do
-        interval_start_date(older_plan, older_change.first_interval_starts, options)
+        plan_interval_start_date(older_change, older_plan, options)
       end
 
     keep_anchor(billing_day, older_plan, started, anchor)
@@ -650,7 +700,8 @@ defmodule Money.Subscription do
   ### Arguments
 
   * `subscription_or_plan` is either a `Money.Subscription.t` or `Money.Subscription.Plan.t`
-    or a map with the same fields
+    or a map with the same fields. Give the subscription where an earlier change may have
+    applied days of credit, since a plan alone does not say that its interval was extended
 
   * `new_plan` is a `Money.Subscription.Plan.t` or a map with at least the fields
     `interval`, `interval_count` and `price`
@@ -699,7 +750,10 @@ defmodule Money.Subscription do
     first interval `including any `credit_days_applied`
 
   * `:credit_amount` is the amount of unconsumed credit of the current plan: its price
-    multiplied by the days remaining and divided by the days in the current interval
+    multiplied by the days remaining and divided by the days in the current interval. When
+    the current interval of a subscription is the first after a change with `prorate: :period`,
+    the credit of that change is added to the price and the days are those of the whole
+    extended interval, so a second change loses none of it.
 
   * `:credit_amount_applied` is the amount of credit applied to the new plan. If
     the `:prorate` option is `:price` (the default) then `:first_billing_amount`
@@ -793,18 +847,11 @@ defmodule Money.Subscription do
         options
       ) do
     with :ok <- check_plan(current_plan),
-         :ok <- check_plan(new_plan) do
-      options =
-        options
-        |> Keyword.put(:first_interval_started, billing_anchor(plans))
-        |> Keyword.put(
-          :current_interval_started,
-          current_interval_start_date(subscription, options)
-        )
-        |> change_plan_options_from(default_options())
-        |> Keyword.new()
-
-      change_subscription_plan(subscription, current_plan, new_plan, options)
+         :ok <- check_plan(new_plan),
+         :ok <- check_not_pending(subscription, options),
+         {:ok, current, options} <- subscription_interval(subscription, options),
+         {:ok, changes} <- change_plan(current, new_plan, options[:effective], options) do
+      {:ok, %{subscription | plans: [{changes, new_plan} | plans]}}
     end
   end
 
@@ -816,7 +863,8 @@ defmodule Money.Subscription do
     with :ok <- check_plan(current_plan),
          :ok <- check_plan(new_plan) do
       options = change_plan_options_from(options, default_options())
-      change_plan(current_plan, new_plan, options[:effective], options)
+      current = current_interval(current_plan, options)
+      change_plan(current, new_plan, options[:effective], options)
     end
   end
 
@@ -864,34 +912,102 @@ defmodule Money.Subscription do
     end
   end
 
-  defp change_subscription_plan(%{plans: plans} = subscription, current_plan, new_plan, options) do
+  defp check_not_pending(subscription, options) do
     if plan_pending?(subscription, options) do
       {:error,
        {Money.Subscription.PlanPending, "Can't change plan when a new plan is already pending"}}
     else
-      with {:ok, changes} <- change_plan(current_plan, new_plan, options) do
-        updated_subscription = %{subscription | plans: [{changes, new_plan} | plans]}
-        {:ok, updated_subscription}
-      end
+      :ok
     end
+  end
+
+  # The current interval of a subscription, and the options for changing the
+  # plan within it.
+  defp subscription_interval(%{plans: [{change, plan} | _older] = plans} = subscription, options) do
+    started = current_interval_start_date(subscription, options)
+
+    options =
+      options
+      |> Keyword.put(:first_interval_started, billing_anchor(plans, started))
+      |> Keyword.put(:current_interval_started, started)
+      |> change_plan_options_from(default_options())
+      |> Keyword.new()
+
+    current = current_interval(plan, options)
+
+    if started == change.first_interval_starts do
+      with {:ok, current} <- first_interval(change, current) do
+        {:ok, current, options}
+      end
+    else
+      {:ok, current, options}
+    end
+  end
+
+  # The first interval after a change prorated as a `:period` was paid for
+  # with the price of the plan and the credit, so its days have the value of
+  # both, even when the credit was rounded to no days.
+  defp first_interval(change, current) do
+    current = extend_interval(change, current)
+
+    if period_credit?(change) do
+      with {:ok, value} <- Money.add(current.value, change.credit_amount) do
+        {:ok, %{current | value: value}}
+      end
+    else
+      {:ok, current}
+    end
+  end
+
+  defp extend_interval(%{next_interval_starts: ends} = change, current) do
+    if credit_days?(change) do
+      %{current | ends: ends, next_anchor: ends}
+    else
+      current
+    end
+  end
+
+  # Whether the credit of a change was given as days. A credit given as a
+  # price is either applied to the first bill or carried forward.
+  defp period_credit?(%Change{
+         credit_days_applied: 0,
+         credit_amount: %Money{},
+         credit_amount_applied: %Money{} = applied,
+         carry_forward: %Money{} = carried
+       }) do
+    Money.zero?(applied) and Money.zero?(carried)
+  end
+
+  defp period_credit?(change) do
+    credit_days?(change)
+  end
+
+  # The interval that started at `:current_interval_started`: the value paid
+  # for its days, when it ends, and the anchor of the intervals after it.
+  defp current_interval(%{price: price} = plan, options) do
+    started = options[:current_interval_started]
+
+    %{
+      plan: plan,
+      value: price,
+      started: started,
+      ends: next_interval_starts(plan, started, options),
+      next_anchor: options[:first_interval_started]
+    }
   end
 
   # Change the plan at the end of the current plan interval.  This requires
   # no proration and is therefore the easiest to calculate.
-  defp change_plan(current_plan, new_plan, :next_period, options) do
+  defp change_plan(current, new_plan, :next_period, options) do
     price = Map.get(new_plan, :price)
-
-    first_interval_starts =
-      next_interval_starts(current_plan, options[:current_interval_started], options)
-
-    new_options = new_plan_options(current_plan, first_interval_starts, options)
+    new_options = new_plan_options(current, current.ends, options)
     zero = Money.zero(price.currency)
 
     {:ok,
      %Change{
        first_billing_amount: price,
-       first_interval_starts: first_interval_starts,
-       next_interval_starts: next_interval_starts(new_plan, first_interval_starts, new_options),
+       first_interval_starts: current.ends,
+       next_interval_starts: next_interval_starts(new_plan, current.ends, new_options),
        credit_amount_applied: zero,
        credit_amount: zero,
        credit_days_applied: 0,
@@ -900,49 +1016,44 @@ defmodule Money.Subscription do
      }}
   end
 
-  defp change_plan(current_plan, new_plan, :immediately, options) do
-    change_plan(current_plan, new_plan, options[:today], options)
+  defp change_plan(current, new_plan, :immediately, options) do
+    change_plan(current, new_plan, options[:today], options)
   end
 
-  defp change_plan(current_plan, new_plan, effective_date, options) do
+  defp change_plan(current, new_plan, effective_date, options) do
     # Rounding the credit returns an error tuple when the plan's currency
     # cannot be resolved (for example a runtime-registered custom currency
     # that is no longer in the store), and prorating one when the credit
     # cannot be applied. Either is returned as it is.
-    current = current_interval(current_plan, effective_date, options)
-    new_options = new_plan_options(current_plan, effective_date, options)
+    unused = unused_interval(current, effective_date)
+    new_options = new_plan_options(current, effective_date, options)
 
-    with {:ok, credit} <- plan_credit(current, options) do
-      prorate(new_plan, current, credit, effective_date, options[:prorate], new_options)
+    with {:ok, credit} <- plan_credit(unused, options) do
+      prorate(new_plan, unused, credit, effective_date, options[:prorate], new_options)
     end
   end
 
   # The options for the intervals of a new plan that starts on `started`,
   # with its own anchor.
-  defp new_plan_options(current_plan, started, options) do
-    current_started = options[:current_interval_started]
-
-    billing_day =
-      if Date.compare(started, current_started) == :eq do
-        current_started
+  defp new_plan_options(current, started, options) do
+    {billing_day, anchor} =
+      if Date.compare(started, current.started) == :eq do
+        {current.started, options[:first_interval_started]}
       else
-        next_interval_starts(current_plan, current_started, options)
+        {current.ends, current.next_anchor}
       end
 
-    anchor = keep_anchor(billing_day, current_plan, started, options[:first_interval_started])
+    anchor = keep_anchor(billing_day, current.plan, started, anchor)
     Keyword.put(options, :first_interval_started, anchor)
   end
 
-  # The price of the current plan's interval, the days it has and the days
-  # left in it. The days are those of the interval that started at
-  # `:current_interval_started`, which is what the price paid for.
-  defp current_interval(%{price: price} = plan, effective_date, options) do
-    started = options[:current_interval_started]
-
+  # The value of the current interval, the days it has and the days left in
+  # it. The days are those the value paid for.
+  defp unused_interval(%{value: value, started: started, ends: ends}, effective_date) do
     %{
-      price: price,
-      days: plan_days(plan, started, options),
-      days_remaining: days_remaining(plan, started, effective_date, options)
+      price: value,
+      days: Date.diff(ends, started),
+      days_remaining: Date.diff(ends, effective_date)
     }
   end
 
