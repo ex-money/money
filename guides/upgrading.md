@@ -241,6 +241,21 @@ iex> Money.Subscription.change_plan(current, free,
 
 `:credit_period_ends` in the `t:Money.Subscription.Change.t/0` is `nil` when no days are credited, where it was the day before the change.
 
+### Bad arguments return errors
+
+`Money.Subscription.change_plan/3` returns an error for plans in different currencies and for an invalid plan, subscription, date or option, where Money 6.5.0 raised:
+
+```elixir
+iex> dollars = Money.Subscription.Plan.new!(Money.new(:USD, 10), :month)
+iex> euros = Money.Subscription.Plan.new!(Money.new(:EUR, 10), :month)
+iex> Money.Subscription.change_plan(dollars, euros, current_interval_started: ~D[2026-01-01])
+{:error, {ArgumentError, "Cannot change between plans with different currencies. Received :USD and :EUR."}}
+iex> Money.Subscription.change_plan(dollars, dollars)
+{:error, {ArgumentError, "change_plan requires the option :current_interval_started"}}
+```
+
+Code that rescues an exception from `change_plan/3` should match the error instead, or call `Money.Subscription.change_plan!/3`, which raises it.
+
 ## Same value, different digits
 
 Some results now carry a different number of decimal places, while their value is unchanged. A multi-currency sum is one example:
@@ -325,6 +340,6 @@ Most applications need no change. These searches find the code that may:
 
 * **`current_interval_start_date(` and `next_interval_starts(`** — plans that started on the 29th, 30th or 31st have different dates, so check that no interval is billed twice.
 
-* **`change_plan(`** — credits and the next billing date can differ, and `credit_period_ends` can be `nil`.
+* **`change_plan(`** — credits and the next billing date can differ, `credit_period_ends` can be `nil`, and bad arguments return an error.
 
 The [changelog](https://hexdocs.pm/ex_money/changelog.html) lists every fix in both releases.

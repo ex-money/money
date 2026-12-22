@@ -112,6 +112,7 @@ defmodule Money.Subscription do
   alias Money.Subscription.{Change, Plan}
 
   @intervals [:day, :week, :month, :year]
+  @rounding_modes [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up]
 
   @typedoc "An id that uniquely identifies a subscription"
   @type id :: term()
@@ -513,8 +514,7 @@ defmodule Money.Subscription do
         current_interval_start_date(changeset, options)
 
       [] ->
-        {:error,
-         {Money.Subscription.NoCurrentPlan, "There is no current plan for the subscription"}}
+        no_current_plan_error()
     end
   end
 
@@ -706,16 +706,20 @@ defmodule Money.Subscription do
   * `new_plan` is a `Money.Subscription.Plan.t` or a map with at least the fields
     `interval`, `interval_count` and `price`
 
-  * `current_interval_started` is a `Date.t` or other map with the fields `year`, `month`,
-    `day` and `calendar`
-
-  * `options` is a keyword list of options the define how the change is to be made
+  * `options` is a keyword list of options that define how the change is to be made
 
   ### Options
 
   * `:effective` defines when the new plan comes into effect.  The values are `:immediately`,
     a `Date.t` or `:next_period`.  The default is `:next_period`.  Note that the date
-    applied in the case of `:immediately` is the date returned by `Date.utc_today`.
+    applied in the case of `:immediately` is the option `:today`.
+
+  * `:current_interval_started` is the `Date.t`, or other map with the fields `year`, `month`,
+    `day` and `calendar`, on which the current interval started. It is required when
+    `subscription_or_plan` is a plan, and is taken from a subscription.
+
+  * `:today` is the date applied when `:effective` is `:immediately`, and the date on which
+    a subscription's current interval is found. The default is `Date.utc_today/0`.
 
   * `:prorate` which determines how to prorate the current plan into the new plan.  The
     options are `:price` which will reduce the price of the first period of the new plan
@@ -779,9 +783,12 @@ defmodule Money.Subscription do
 
   * `{:ok, updated_subscription}` when given a subscription, or
 
-  * `{:error, {exception, message}}`. This includes a credit prorated as a `:period` of a
-    new plan with a price of zero, since no number of free days uses it up, and either plan
-    having a count of intervals that is not a positive integer.
+  * `{:error, {exception, message}}`. The exception is `ArgumentError` for plans in
+    different currencies and for a missing or invalid option,
+    `Money.Subscription.DateError` for an invalid date, and
+    `Money.Subscription.PlanError` for a plan or subscription that is not valid and for
+    a credit prorated as a `:period` of a new plan with a price of zero, since no number
+    of free days uses it up.
 
   ### Examples
 
@@ -840,14 +847,11 @@ defmodule Money.Subscription do
 
   def change_plan(subscription_or_plan, new_plan, options \\ [])
 
-  def change_plan(
-        %{plans: [{_changes, %{price: %Money{currency: currency}} = current_plan} | _] = plans} =
-          subscription,
-        %{price: %Money{currency: currency}} = new_plan,
-        options
-      ) do
-    with :ok <- check_plan(current_plan),
-         :ok <- check_plan(new_plan),
+  def change_plan(%{plans: plans} = subscription, new_plan, options) do
+    with {:ok, current_plan} <- latest_valid_plan(subscription),
+         :ok <- check_plans(current_plan, new_plan),
+         {:ok, options} <- change_plan_options(options),
+         :ok <- check_date(options[:today], ":today date"),
          :ok <- check_not_pending(subscription, options),
          {:ok, current, options} <- subscription_interval(subscription, options),
          {:ok, changes} <- change_plan(current, new_plan, options[:effective], options) do
@@ -855,14 +859,10 @@ defmodule Money.Subscription do
     end
   end
 
-  def change_plan(
-        %{price: %Money{currency: currency}} = current_plan,
-        %{price: %Money{currency: currency}} = new_plan,
-        options
-      ) do
-    with :ok <- check_plan(current_plan),
-         :ok <- check_plan(new_plan) do
-      options = change_plan_options_from(options, default_options())
+  def change_plan(current_plan, new_plan, options) do
+    with :ok <- check_plans(current_plan, new_plan),
+         {:ok, options} <- change_plan_options(options),
+         {:ok, options} <- interval_options(options) do
       current = current_interval(current_plan, options)
       change_plan(current, new_plan, options[:effective], options)
     end
@@ -903,7 +903,7 @@ defmodule Money.Subscription do
           subscription_or_plan :: t() | Plan.t(),
           new_plan :: Plan.t(),
           options :: Keyword.t()
-        ) :: Change.t() | no_return()
+        ) :: Change.t() | t() | no_return()
 
   def change_plan!(subscription_or_plan, new_plan, options \\ []) do
     case change_plan(subscription_or_plan, new_plan, options) do
@@ -930,8 +930,6 @@ defmodule Money.Subscription do
       options
       |> Keyword.put(:first_interval_started, billing_anchor(plans, started))
       |> Keyword.put(:current_interval_started, started)
-      |> change_plan_options_from(default_options())
-      |> Keyword.new()
 
     current = current_interval(plan, options)
 
@@ -1385,6 +1383,85 @@ defmodule Money.Subscription do
     plan_error(plan)
   end
 
+  # The plans of a change: each has a price that can be prorated, and both
+  # are in one currency.
+  defp check_plans(current_plan, new_plan) do
+    with :ok <- check_priced_plan(current_plan),
+         :ok <- check_priced_plan(new_plan) do
+      check_currencies(current_plan.price, new_plan.price)
+    end
+  end
+
+  # The coefficient is an atom for an infinite amount and for NaN.
+  defp check_priced_plan(%{price: %Money{amount: %Decimal{coef: coef}}} = plan)
+       when is_integer(coef) do
+    check_plan(plan)
+  end
+
+  defp check_priced_plan(plan) do
+    plan_error(plan)
+  end
+
+  defp check_currencies(%Money{currency: currency}, %Money{currency: currency}) do
+    :ok
+  end
+
+  defp check_currencies(%Money{currency: current_currency}, %Money{currency: new_currency}) do
+    {:error,
+     {ArgumentError,
+      "Cannot change between plans with different currencies. " <>
+        "Received #{inspect(current_currency)} and #{inspect(new_currency)}."}}
+  end
+
+  # The latest plan of a subscription whose changes can all be read, since
+  # the billing day comes from the oldest of them.
+  defp latest_valid_plan(%{plans: []}) do
+    no_current_plan_error()
+  end
+
+  defp latest_valid_plan(%{plans: plans} = subscription) do
+    if valid_changes?(plans) do
+      {_change, plan} = hd(plans)
+      {:ok, plan}
+    else
+      {:error, {Subscription.PlanError, "The subscription #{inspect(subscription)} is invalid."}}
+    end
+  end
+
+  defp valid_changes?([]) do
+    true
+  end
+
+  defp valid_changes?([{%Change{} = change, _plan} | older]) do
+    valid_date?(change.first_interval_starts) and
+      (is_nil(change.next_interval_starts) or valid_date?(change.next_interval_starts)) and
+      valid_credit?(change.credit_amount) and
+      valid_credit?(change.credit_amount_applied) and
+      valid_credit?(change.carry_forward) and
+      valid_changes?(older)
+  end
+
+  defp valid_changes?(_plans) do
+    false
+  end
+
+  # A change that an application built or stored may leave these out.
+  defp valid_credit?(nil) do
+    true
+  end
+
+  defp valid_credit?(%Money{amount: %Decimal{coef: coef}}) do
+    is_integer(coef)
+  end
+
+  defp valid_credit?(_credit) do
+    false
+  end
+
+  defp no_current_plan_error do
+    {:error, {Money.Subscription.NoCurrentPlan, "There is no current plan for the subscription"}}
+  end
+
   defp plan_error(plan) do
     {:error, {Subscription.PlanError, "The plan #{inspect(plan)} is invalid."}}
   end
@@ -1424,13 +1501,105 @@ defmodule Money.Subscription do
     end
   end
 
-  defp change_plan_options_from(options, default_options) do
-    options =
-      default_options
-      |> Keyword.merge(options)
+  # The options with their defaults. `:prorate`, `:round` and `:today` are checked
+  # where the effective date uses them.
+  defp change_plan_options(options) do
+    if Keyword.keyword?(options) do
+      options = Keyword.merge(default_options(), options)
 
-    require_options!(options, [:effective, :current_interval_started])
-    Keyword.put_new(options, :first_interval_started, options[:current_interval_started])
+      with :ok <- check_effective(options[:effective], options) do
+        {:ok, options}
+      end
+    else
+      {:error, {ArgumentError, "The options must be a keyword list. Found #{inspect(options)}"}}
+    end
+  end
+
+  defp check_effective(nil, _options) do
+    required_option_error(:effective)
+  end
+
+  defp check_effective(:next_period, _options) do
+    :ok
+  end
+
+  defp check_effective(:immediately, options) do
+    with :ok <- check_date(options[:today], ":today date") do
+      check_proration(options[:prorate], options[:round])
+    end
+  end
+
+  defp check_effective(effective_date, options) do
+    with :ok <- check_date(effective_date, "effective date") do
+      check_proration(options[:prorate], options[:round])
+    end
+  end
+
+  defp check_proration(prorate, round)
+       when prorate in [:price, :period] and round in @rounding_modes do
+    :ok
+  end
+
+  defp check_proration(prorate, round) when prorate in [:price, :period] do
+    {:error, {ArgumentError, "Invalid :rounding_mode. Found #{inspect(round)}"}}
+  end
+
+  defp check_proration(prorate, _round) do
+    {:error,
+     {ArgumentError,
+      "Invalid :prorate. Valid values are :price and :period. Found #{inspect(prorate)}"}}
+  end
+
+  # The dates of the current interval, which only a plan needs as options:
+  # those of a subscription come from its changes.
+  defp interval_options(options) do
+    started = options[:current_interval_started]
+    options = Keyword.put_new(options, :first_interval_started, started)
+
+    with :ok <- check_interval_started(started),
+         :ok <- check_first_interval_started(options[:first_interval_started]) do
+      {:ok, options}
+    end
+  end
+
+  defp check_interval_started(nil) do
+    required_option_error(:current_interval_started)
+  end
+
+  defp check_interval_started(started) do
+    check_date(started, "start date of the current interval")
+  end
+
+  defp check_first_interval_started(nil) do
+    :ok
+  end
+
+  defp check_first_interval_started(started) do
+    check_date(started, "start date of the first interval")
+  end
+
+  defp required_option_error(option) do
+    {:error, {ArgumentError, "change_plan requires the option #{inspect(option)}"}}
+  end
+
+  defp check_date(date, name) do
+    if valid_date?(date) do
+      :ok
+    else
+      {:error, {Subscription.DateError, "The #{name} #{inspect(date)} is invalid."}}
+    end
+  end
+
+  # A date may be any map with the fields of one. The calendar is loaded
+  # first, for the reason `months_in_year/1` gives.
+  defp valid_date?(%{year: year, month: month, day: day, calendar: calendar})
+       when is_integer(year) and is_integer(month) and is_integer(day) and is_atom(calendar) do
+    Code.ensure_loaded?(calendar) and function_exported?(calendar, :valid_date?, 3) and
+      calendar.valid_date?(year, month, day)
+  end
+
+  defp valid_date?(_date) do
+    false
   end
 
   defp default_options do
@@ -1442,25 +1611,6 @@ defmodule Money.Subscription do
     |> Map.get(:price)
     |> Map.get(:currency)
     |> Money.zero()
-  end
-
-  defp require_options!(options, [h | []]) do
-    unless options[h] do
-      raise_change_plan_options_error(h)
-    end
-  end
-
-  defp require_options!(options, [h | t]) do
-    if options[h] do
-      require_options!(options, t)
-    else
-      raise_change_plan_options_error(h)
-    end
-  end
-
-  @dialyzer {:nowarn_function, raise_change_plan_options_error: 1}
-  defp raise_change_plan_options_error(opt) do
-    raise ArgumentError, "change_plan requires the option #{inspect(opt)}"
   end
 
   # The day of the month a plan is billed on: the anchor's day where the

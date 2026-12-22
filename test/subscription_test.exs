@@ -375,12 +375,16 @@ defmodule MoneySubscriptionTest do
       assert immediate == dated
     end
 
-    test "a missing required option raises ArgumentError" do
+    test "a missing required option returns an error, and raises in change_plan!/3" do
       p1 = %{interval: :day, interval_count: 30, price: Money.new(:USD, 100)}
       p2 = %{interval: :day, interval_count: 30, price: Money.new(:USD, 200)}
 
+      assert Subscription.change_plan(p1, p2, effective: ~D[2026-01-16]) ==
+               {:error,
+                {ArgumentError, "change_plan requires the option :current_interval_started"}}
+
       assert_raise ArgumentError, ~r/change_plan requires the option/, fn ->
-        Subscription.change_plan(p1, p2, effective: ~D[2026-01-16])
+        Subscription.change_plan!(p1, p2, effective: ~D[2026-01-16])
       end
     end
   end
@@ -857,6 +861,174 @@ defmodule MoneySubscriptionTest do
   defp extend(subscription, plan, date) do
     options = [today: date, effective: date, prorate: :period]
     Subscription.change_plan!(subscription, plan, options)
+  end
+
+  describe "change_plan/3 with an invalid argument" do
+    setup do
+      dated = [
+        current_interval_started: ~D[2026-01-01],
+        today: ~D[2026-01-10],
+        effective: ~D[2026-01-10]
+      ]
+
+      {:ok, dated: dated, subscription: Subscription.new!(plan("10"), ~D[2026-01-01])}
+    end
+
+    test "returns an error for plans in different currencies", context do
+      euros = Plan.new!(Money.new(:EUR, 20), :month)
+
+      for current <- [plan("10"), context.subscription],
+          effective <- [:next_period, :immediately, ~D[2026-01-10]] do
+        options = Keyword.put(context.dated, :effective, effective)
+
+        assert Subscription.change_plan(current, euros, options) ==
+                 {:error,
+                  {ArgumentError,
+                   "Cannot change between plans with different currencies. " <>
+                     "Received :USD and :EUR."}}
+      end
+    end
+
+    test "returns an error for a plan without a usable price", context do
+      prices = [
+        nil,
+        10,
+        "10",
+        %Money{currency: :USD, amount: nil},
+        %Money{currency: :USD, amount: Decimal.new("NaN")},
+        %Money{currency: :USD, amount: Decimal.new("Infinity")}
+      ]
+
+      plans = for price <- prices, do: %{price: price, interval: :month, interval_count: 1}
+
+      for bad <- [nil, :bogus, "plan", [], %{}, context.subscription | plans],
+          effective <- [:next_period, ~D[2026-01-10]] do
+        options = Keyword.put(context.dated, :effective, effective)
+        on_bad_plan = %{plans: [{%Change{first_interval_starts: ~D[2026-01-01]}, bad}]}
+
+        assert_plan_error(Subscription.change_plan(plan("10"), bad, options))
+        assert_plan_error(Subscription.change_plan(context.subscription, bad, options))
+        assert_plan_error(Subscription.change_plan(on_bad_plan, plan("20"), options))
+      end
+
+      for bad <- [nil, :bogus, "plan", [], %{} | plans] do
+        assert_plan_error(Subscription.change_plan(bad, plan("20"), context.dated))
+      end
+    end
+
+    test "returns an error for an invalid subscription", context do
+      first = %Change{first_interval_starts: ~D[2026-01-01]}
+
+      for plans <- [
+            nil,
+            [1],
+            [nil],
+            [{nil, plan("10")}],
+            [{%{first_interval_starts: ~D[2026-01-01]}, plan("10")}],
+            [{%Change{}, plan("10")}],
+            [{%{first | first_interval_starts: "2026-01-01"}, plan("10")}],
+            [{%{first | next_interval_starts: :soon}, plan("10")}],
+            [{%{first | credit_amount: 10, credit_days_applied: 3}, plan("10")}],
+            [{%{first | carry_forward: %Money{currency: :USD, amount: nil}}, plan("10")}],
+            [{first, plan("10")}, nil],
+            [{first, plan("10")} | :improper]
+          ] do
+        assert_plan_error(Subscription.change_plan(%{plans: plans}, plan("20"), context.dated))
+      end
+
+      assert {:error, {Subscription.NoCurrentPlan, _}} =
+               Subscription.change_plan(%{plans: []}, plan("20"), context.dated)
+    end
+
+    test "returns an error for an invalid date", context do
+      for bad <- [
+            :bogus,
+            "2026-01-10",
+            20_260_110,
+            %{year: 2026, month: 1, day: 10},
+            %{~D[2026-01-10] | month: 13},
+            %{~D[2026-01-10] | day: nil},
+            %{~D[2026-01-10] | calendar: NoSuchCalendar}
+          ],
+          current <- [plan("10"), context.subscription] do
+        assert_date_error(current, Keyword.put(context.dated, :effective, bad))
+
+        assert_date_error(
+          current,
+          Keyword.merge(context.dated, today: bad, effective: :immediately)
+        )
+      end
+
+      for option <- [:current_interval_started, :first_interval_started] do
+        assert_date_error(plan("10"), Keyword.put(context.dated, option, "2026-01-01"))
+      end
+
+      assert_date_error(context.subscription, today: nil)
+    end
+
+    test "returns an error for an invalid option", context do
+      for current <- [plan("10"), context.subscription],
+          bad <- [
+            [prorate: :bogus],
+            [prorate: nil],
+            [prorate: "price"],
+            [round: :bogus],
+            [round: nil],
+            [round: :bogus, prorate: :period],
+            [effective: nil]
+          ] do
+        options = Keyword.merge(context.dated, bad)
+
+        assert {:error, {ArgumentError, message}} =
+                 Subscription.change_plan(current, plan("20"), options)
+
+        assert is_binary(message)
+      end
+
+      for current <- [plan("10"), context.subscription],
+          options <- [nil, :bogus, %{}, [1, 2], [{:prorate, :price} | :improper]] do
+        assert {:error, {ArgumentError, "The options must be a keyword list" <> _}} =
+                 Subscription.change_plan(current, plan("20"), options)
+      end
+    end
+
+    @tag :digital_token
+    test "returns an error for an invalid rounding mode of a digital token", context do
+      bitcoin = %{price: Money.new("BTC", 1), interval: :month, interval_count: 1}
+
+      for prorate <- [:price, :period] do
+        options = Keyword.merge(context.dated, prorate: prorate, round: :bogus)
+
+        assert Subscription.change_plan(bitcoin, bitcoin, options) ==
+                 {:error, {ArgumentError, "Invalid :rounding_mode. Found :bogus"}}
+      end
+    end
+
+    test "raises the exception in change_plan!/3", context do
+      euros = Plan.new!(Money.new(:EUR, 20), :month)
+
+      assert_raise ArgumentError, ~r/different currencies/, fn ->
+        Subscription.change_plan!(context.subscription, euros, context.dated)
+      end
+
+      assert_raise Subscription.DateError, fn ->
+        Subscription.change_plan!(context.subscription, plan("20"), effective: :bogus)
+      end
+    end
+
+    test "leaves `:prorate` and `:round` unread when nothing is prorated", context do
+      options = [prorate: nil, round: nil, today: ~D[2026-01-10]]
+      changed = Subscription.change_plan!(context.subscription, plan("20"), options)
+      {change, _plan} = Subscription.latest_plan(changed)
+      assert change.first_interval_starts == ~D[2026-02-01]
+    end
+  end
+
+  defp assert_date_error(current, options) do
+    assert {:error, {Subscription.DateError, message}} =
+             Subscription.change_plan(current, plan("20"), options)
+
+    assert message =~ "is invalid"
   end
 
   # Each of these once looped for ever or raised. A plan may be any map, so

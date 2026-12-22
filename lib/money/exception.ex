@@ -186,7 +186,8 @@ defmodule Money.Subscription.PlanError do
   Returned by `Money.Subscription.new/3`, `Money.Subscription.change_plan/3`
   and `Money.Subscription.current_interval_start_date/2` when a plan is not a
   valid `t:Money.Subscription.Plan.t/0`, and by
-  `Money.Subscription.change_plan/3` when a plan cannot be prorated.
+  `Money.Subscription.change_plan/3` when a subscription is not valid or a
+  plan cannot be prorated.
 
   """
 
@@ -201,7 +202,8 @@ end
 defmodule Money.Subscription.DateError do
   @moduledoc """
   Returned by `Money.Subscription.new/3` when the effective date is not a
-  valid date.
+  valid date, and by `Money.Subscription.change_plan/3` when that or another
+  of its dates is not.
 
   """
 
