@@ -38,6 +38,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 ### Enhancements
 
+* `Money.spread/3` accepts `t:Decimal.t/0` portions, alone or mixed with integers and floats, and keeps all their digits. An improper list of portions returns an error, where it raised.
+
 * Without the optional `:digital_token` package, `Money.parse/2`, and `Money.new/3` with a string currency, no longer search the code path for it on every call in `mix` and `iex`. Thanks to @alan for #215.
 
 * The optional `:digital_token` package is checked for only when `ex_money` is compiled. After adding or removing it, run `mix deps.clean ex_money --build`, as [Digital tokens](https://hexdocs.pm/ex_money/readme.html#digital-tokens) explains.

@@ -2822,9 +2822,9 @@ defmodule Money do
   * `amount` is any `t:Money.t/0`.
 
   * `portions` may be a non-empty list of `t:Money.t/0` in one currency,
-    a non-empty list of numbers, or a positive integer number of equal
-    portions into which the `money` is spread. The portions must not
-    sum to zero.
+    a non-empty list of numbers (integers, floats, `t:Decimal.t/0` or
+    any mix of them), or a positive integer number of equal portions
+    into which the `money` is spread. The portions must not sum to zero.
 
   * `options` is a keyword list of options, which will be applied to
     `Money.round/2`.
@@ -2850,8 +2850,8 @@ defmodule Money do
 
   Everything is computed exactly, with integers, so an amount or a portion of
   any width is spread as evenly as one of a few digits. Number portions are
-  read as decimals: a float as its shortest decimal form, so `0.1` is one
-  tenth. A digital token is not rounded: its shares are the quotients to 34
+  read as decimals: a `t:Decimal.t/0` as it is, and a float as its shortest
+  decimal form, so `0.1` is one tenth. A digital token is not rounded: its shares are the quotients to 34
   significant digits, and the first share takes what is left.
 
   ### Options
@@ -2880,6 +2880,9 @@ defmodule Money do
       iex> Money.spread(Money.new(:usd, "2.50"), [2.5, 1, 1])
       [Money.new(:USD, "1.39"), Money.new(:USD, "0.55"), Money.new(:USD, "0.56")]
 
+      iex> Money.spread(Money.new(:usd, "2.50"), [Decimal.new("2.5"), Decimal.new(1), 1])
+      [Money.new(:USD, "1.39"), Money.new(:USD, "0.55"), Money.new(:USD, "0.56")]
+
       iex> Money.spread(Money.new(:usd, 2), 3)
       [Money.new(:USD, "0.67"), Money.new(:USD, "0.66"), Money.new(:USD, "0.67")]
 
@@ -2887,7 +2890,11 @@ defmodule Money do
       [Money.new(:DKK, "0.50"), Money.new(:DKK, "0.50")]
 
   """
-  @spec spread(Money.t(), [Money.t(), ...] | [number(), ...] | pos_integer(), Keyword.t()) ::
+  @spec spread(
+          Money.t(),
+          [Money.t(), ...] | [number() | Decimal.t(), ...] | pos_integer(),
+          Keyword.t()
+        ) ::
           list(Money.t()) | {:error, {module(), String.t()}}
   def spread(amount, portions, options \\ [])
   def spread([], _, _), do: []
@@ -2990,6 +2997,10 @@ defmodule Money do
     {:error, mixed_portions(other)}
   end
 
+  defp portion_amounts(improper_tail, _currency, _amounts) do
+    {:error, mixed_portions(improper_tail)}
+  end
+
   defp portion_numbers([], numbers) do
     {:ok, Enum.reverse(numbers)}
   end
@@ -3002,8 +3013,17 @@ defmodule Money do
     portion_numbers(rest, [Decimal.from_float(number) | numbers])
   end
 
+  # `Money.Rounding.lowest_exponent/2` refuses one that is not finite.
+  defp portion_numbers([%Decimal{} = number | rest], numbers) do
+    portion_numbers(rest, [number | numbers])
+  end
+
   defp portion_numbers([other | _rest], _numbers) do
     {:error, mixed_portions(other)}
+  end
+
+  defp portion_numbers(improper_tail, _numbers) do
+    {:error, mixed_portions(improper_tail)}
   end
 
   defp mixed_portions(portion) do
