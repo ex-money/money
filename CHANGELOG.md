@@ -18,6 +18,8 @@ This is the changelog for Money v6.6.0 released on December 22nd, 2026. For olde
 
 * `Money.Subscription.change_plan/3` bills a plan changed within an interval on the day of the change. A plan billed on the 31st and changed on February 10th next bills on March 10th, where it billed on March 31st.
 
+* `Money.Subscription.Plan.new/3` refuses an `interval_count` of zero or less, for which `Money.Subscription.current_interval_start_date/2` never returned. The functions of `Money.Subscription` that change or start a plan return a `Money.Subscription.PlanError` for a map with such a count.
+
 * `Money.ExchangeRates.Retriever.reconfigure/2` cancels the scheduled retrieval of the latest rates. A retriever reconfigured to `retrieve_every: :never` no longer crashes when the old timer fires, and one given a new interval no longer retrieves on both. Thanks to @etareduction for #214.
 
 ### Enhancements

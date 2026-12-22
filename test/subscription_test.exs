@@ -654,6 +654,74 @@ defmodule MoneySubscriptionTest do
     end
   end
 
+  # Each of these once looped for ever or raised. A plan may be any map, so
+  # it need not have come from `Plan.new/3`.
+  describe "a plan whose intervals do not advance" do
+    @describetag timeout: 10_000
+
+    setup do
+      plans =
+        for interval <- [:day, :week, :month, :year, :fortnight, nil],
+            count <- [0, -1, 1.5, nil, "1"] do
+          %{price: Money.new(:USD, 10), interval: interval, interval_count: count}
+        end
+
+      {:ok, plans: [%{price: Money.new(:USD, 10), interval: :month} | plans]}
+    end
+
+    test "is refused by Plan.new/3" do
+      for interval <- [:day, :week, :month, :year], count <- [0, -1, 1.5, nil] do
+        assert {:error, {Money.Invalid, _}} =
+                 apply(Plan, :new, [Money.new(:USD, 10), interval, count])
+      end
+    end
+
+    test "is refused by new/3 and current_interval_start_date/2", %{plans: plans} do
+      for plan <- plans do
+        changeset = {%Change{first_interval_starts: ~D[2026-01-01]}, plan}
+        options = [today: ~D[2026-03-01]]
+
+        assert_plan_error(Subscription.new(plan, ~D[2026-01-01]))
+        assert_plan_error(Subscription.current_interval_start_date(changeset, options))
+
+        assert_plan_error(Subscription.current_interval_start_date(%{plans: [changeset]}, options))
+      end
+    end
+
+    test "is refused by change_plan/3 as either plan", %{plans: plans} do
+      for bad <- plans, effective <- [:next_period, :immediately, ~D[2026-01-10]] do
+        options = [effective: effective, today: ~D[2026-01-10]]
+        dated = [current_interval_started: ~D[2026-01-01]] ++ options
+        on_bad_plan = %{plans: [{%Change{first_interval_starts: ~D[2026-01-01]}, bad}]}
+        on_good_plan = Subscription.new!(plan("10"), ~D[2026-01-01])
+
+        assert_plan_error(Subscription.change_plan(bad, plan("10"), dated))
+        assert_plan_error(Subscription.change_plan(plan("10"), bad, dated))
+        assert_plan_error(Subscription.change_plan(on_bad_plan, plan("10"), options))
+        assert_plan_error(Subscription.change_plan(on_good_plan, bad, options))
+      end
+    end
+
+    test "does not stop the plans that follow it", %{plans: plans} do
+      for bad <- plans do
+        subscription = %{
+          plans: [
+            {%Change{first_interval_starts: ~D[2026-02-28]}, plan("10")},
+            {%Change{first_interval_starts: ~D[2026-01-31]}, bad}
+          ]
+        }
+
+        assert Subscription.current_interval_start_date(subscription, today: ~D[2026-04-01]) ==
+                 ~D[2026-03-28]
+      end
+    end
+  end
+
+  defp assert_plan_error(result) do
+    assert {:error, {Subscription.PlanError, message}} = result
+    assert message =~ "is invalid"
+  end
+
   # The start of the interval `count` months or years after the first, from
   # the first date alone.
   defp nth_interval(started, interval, count) do

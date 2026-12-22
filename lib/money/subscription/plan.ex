@@ -7,7 +7,7 @@ defmodule Money.Subscription.Plan do
   @type interval :: :day | :week | :month | :year
 
   @typedoc "A integer interval count for a plan."
-  @type interval_count :: non_neg_integer
+  @type interval_count :: pos_integer
 
   @typedoc "A Subscription Plan"
   @type t :: %__MODULE__{
@@ -36,12 +36,16 @@ defmodule Money.Subscription.Plan do
   * `:interval` is the period of the plan.  The valid intervals are
   `  `:day`, `:week`, `:month` or ':year`.
 
-  * `:interval_count` is an integer count of the number of `:interval`s
+  * `:interval_count` is the positive integer number of `:interval`s
     of the plan.  The default is `1`
 
   ### Returns
 
-  A `Money.Subscription.Plan.t`
+  * `{:ok, Money.Subscription.Plan.t}` or
+
+  * `{:error, {exception, message}}` if the price is not a `Money.t`, the
+    interval is not a valid one or the interval count is not a positive
+    integer
 
   ### Examples
 
@@ -72,6 +76,9 @@ defmodule Money.Subscription.Plan do
       iex> Money.Subscription.Plan.new 23, :day, 30
       {:error, {Money.Invalid, "Invalid subscription plan definition"}}
 
+      iex> Money.Subscription.Plan.new Money.new(:USD, 100), :month, 0
+      {:error, {Money.Invalid, "Invalid subscription plan definition"}}
+
   """
   @spec new(Money.t(), interval(), interval_count()) ::
           {:ok, t()} | {:error, {module(), String.t()}}
@@ -79,7 +86,7 @@ defmodule Money.Subscription.Plan do
   def new(price, interval, interval_count \\ 1)
 
   def new(%Money{} = price, interval, interval_count)
-      when interval in @interval and is_integer(interval_count) do
+      when interval in @interval and is_integer(interval_count) and interval_count > 0 do
     {:ok, %__MODULE__{price: price, interval: interval, interval_count: interval_count}}
   end
 

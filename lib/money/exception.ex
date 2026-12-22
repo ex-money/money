@@ -183,8 +183,9 @@ end
 
 defmodule Money.Subscription.PlanError do
   @moduledoc """
-  Returned by `Money.Subscription.new/3` when the plan is not a valid
-  `t:Money.Subscription.Plan.t/0`, and by
+  Returned by `Money.Subscription.new/3`, `Money.Subscription.change_plan/3`
+  and `Money.Subscription.current_interval_start_date/2` when a plan is not a
+  valid `t:Money.Subscription.Plan.t/0`, and by
   `Money.Subscription.change_plan/3` when a plan cannot be prorated.
 
   """

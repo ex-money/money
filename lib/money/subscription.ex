@@ -111,6 +111,8 @@ defmodule Money.Subscription do
   alias Money.Subscription
   alias Money.Subscription.{Change, Plan}
 
+  @intervals [:day, :week, :month, :year]
+
   @typedoc "An id that uniquely identifies a subscription"
   @type id :: term()
 
@@ -179,27 +181,10 @@ defmodule Money.Subscription do
         %{year: _year, month: _month, day: _day, calendar: _calendar} = effective_date,
         options
       ) do
-    options =
-      default_subscription_options()
-      |> Keyword.merge(options)
-
-    next_interval_starts = next_interval_starts(plan, effective_date, options)
-    first_billing_amount = plan.price
-
-    changes = %Change{
-      first_interval_starts: effective_date,
-      next_interval_starts: next_interval_starts,
-      first_billing_amount: first_billing_amount,
-      credit_amount_applied: Money.zero(first_billing_amount),
-      credit_amount: Money.zero(first_billing_amount),
-      carry_forward: Money.zero(first_billing_amount)
-    }
-
-    subscription =
-      struct(__MODULE__, options)
-      |> Map.put(:plans, [{changes, plan}])
-
-    {:ok, subscription}
+    with :ok <- check_plan(plan) do
+      options = Keyword.merge(default_subscription_options(), options)
+      {:ok, new_subscription(plan, effective_date, options)}
+    end
   end
 
   def new(%{price: _price, interval: _interval}, effective_date, _options) do
@@ -207,7 +192,7 @@ defmodule Money.Subscription do
   end
 
   def new(plan, %{year: _, month: _, day: _, calendar: _}, _options) do
-    {:error, {Subscription.PlanError, "The plan #{inspect(plan)} is invalid."}}
+    plan_error(plan)
   end
 
   @doc """
@@ -252,6 +237,24 @@ defmodule Money.Subscription do
       {:ok, subscription} -> subscription
       {:error, {exception, message}} -> raise exception, message
     end
+  end
+
+  defp new_subscription(plan, effective_date, options) do
+    next_interval_starts = next_interval_starts(plan, effective_date, options)
+    first_billing_amount = plan.price
+
+    changes = %Change{
+      first_interval_starts: effective_date,
+      next_interval_starts: next_interval_starts,
+      first_billing_amount: first_billing_amount,
+      credit_amount_applied: Money.zero(first_billing_amount),
+      credit_amount: Money.zero(first_billing_amount),
+      carry_forward: Money.zero(first_billing_amount)
+    }
+
+    __MODULE__
+    |> struct(options)
+    |> Map.put(:plans, [{changes, plan}])
   end
 
   defp default_subscription_options do
@@ -473,7 +476,10 @@ defmodule Money.Subscription do
 
   * The `Date.t` that is the first date of the current interval. A plan
     that starts on the 31st has intervals that start on the last day of
-    a shorter month and on the 31st of a longer one.
+    a shorter month and on the 31st of a longer one, or
+
+  * `{:error, {exception, message}}` if no plan has started, or the plan
+    has no valid interval or a count of intervals that is not positive.
 
   ### Examples
 
@@ -492,7 +498,7 @@ defmodule Money.Subscription do
   """
   # @doc since: "2.3.0"
   @spec current_interval_start_date(Subscription.t() | {Change.t(), Plan.t()} | map(), Keyword.t()) ::
-          Date.t()
+          Date.t() | {:error, {module(), String.t()}}
 
   @dialyzer {:nowarn_function, current_interval_start_date: 2}
 
@@ -516,12 +522,15 @@ defmodule Money.Subscription do
       |> Keyword.put_new(:today, Date.utc_today())
       |> Keyword.put_new(:first_interval_started, change_anchor(change))
 
-    interval_start_date(plan, change.first_interval_starts, options)
+    with :ok <- check_plan(plan) do
+      interval_start_date(plan, change.first_interval_starts, options)
+    end
   end
 
   # Steps from interval to interval until the one that has today in it.
   # The anchor in `:first_interval_started` stays the same at every step,
-  # so a month shorter than the billing day does not move it.
+  # so a month shorter than the billing day does not move it. The plan is
+  # one `check_plan/1` accepts: an interval of no days would never end.
   defp interval_start_date(plan, start_date, options) do
     next_interval_starts = next_interval_starts(plan, start_date, options)
 
@@ -540,7 +549,8 @@ defmodule Money.Subscription do
 
   # The date whose day of the month is the billing day of the first of
   # `plans`, which are in order from the latest to the oldest. A plan that
-  # started on a billing day of the plan before it has the same anchor.
+  # started on a billing day of the plan before it has the same anchor, and
+  # one that follows an invalid plan has its own.
   defp billing_anchor([{change, _plan}]) do
     change_anchor(change)
   end
@@ -550,9 +560,12 @@ defmodule Money.Subscription do
     anchor = billing_anchor(older)
     options = [today: started, first_interval_started: anchor]
 
-    older_plan
-    |> interval_start_date(older_change.first_interval_starts, options)
-    |> keep_anchor(older_plan, started, anchor)
+    billing_day =
+      with :ok <- check_plan(older_plan) do
+        interval_start_date(older_plan, older_change.first_interval_starts, options)
+      end
+
+    keep_anchor(billing_day, older_plan, started, anchor)
   end
 
   # A change that starts on the last day of a short month records the
@@ -716,7 +729,8 @@ defmodule Money.Subscription do
   * `{:ok, updated_subscription}` when given a subscription, or
 
   * `{:error, {exception, message}}`. This includes a credit prorated as a `:period` of a
-    new plan with a price of zero, since no number of free days uses it up.
+    new plan with a price of zero, since no number of free days uses it up, and either plan
+    having a count of intervals that is not a positive integer.
 
   ### Examples
 
@@ -783,21 +797,19 @@ defmodule Money.Subscription do
         %{price: %Money{currency: currency}} = new_plan,
         options
       ) do
-    options =
-      options
-      |> Keyword.put(:first_interval_started, billing_anchor(plans))
-      |> Keyword.put(:current_interval_started, current_interval_start_date(subscription, options))
-      |> change_plan_options_from(default_options())
-      |> Keyword.new()
+    with :ok <- check_plan(current_plan),
+         :ok <- check_plan(new_plan) do
+      options =
+        options
+        |> Keyword.put(:first_interval_started, billing_anchor(plans))
+        |> Keyword.put(
+          :current_interval_started,
+          current_interval_start_date(subscription, options)
+        )
+        |> change_plan_options_from(default_options())
+        |> Keyword.new()
 
-    if plan_pending?(subscription, options) do
-      {:error,
-       {Money.Subscription.PlanPending, "Can't change plan when a new plan is already pending"}}
-    else
-      with {:ok, changes} <- change_plan(current_plan, new_plan, options) do
-        updated_subscription = %{subscription | plans: [{changes, new_plan} | plans]}
-        {:ok, updated_subscription}
-      end
+      change_subscription_plan(subscription, current_plan, new_plan, options)
     end
   end
 
@@ -806,8 +818,11 @@ defmodule Money.Subscription do
         %{price: %Money{currency: currency}} = new_plan,
         options
       ) do
-    options = change_plan_options_from(options, default_options())
-    change_plan(current_plan, new_plan, options[:effective], options)
+    with :ok <- check_plan(current_plan),
+         :ok <- check_plan(new_plan) do
+      options = change_plan_options_from(options, default_options())
+      change_plan(current_plan, new_plan, options[:effective], options)
+    end
   end
 
   @doc """
@@ -851,6 +866,18 @@ defmodule Money.Subscription do
     case change_plan(subscription_or_plan, new_plan, options) do
       {:ok, changeset} -> changeset
       {:error, {exception, message}} -> raise exception, message
+    end
+  end
+
+  defp change_subscription_plan(%{plans: plans} = subscription, current_plan, new_plan, options) do
+    if plan_pending?(subscription, options) do
+      {:error,
+       {Money.Subscription.PlanPending, "Can't change plan when a new plan is already pending"}}
+    else
+      with {:ok, changes} <- change_plan(current_plan, new_plan, options) do
+        updated_subscription = %{subscription | plans: [{changes, new_plan} | plans]}
+        {:ok, updated_subscription}
+      end
     end
   end
 
@@ -1241,6 +1268,20 @@ defmodule Money.Subscription do
   end
 
   ## Helpers
+
+  # A plan may be any map, so its interval is checked wherever one is given.
+  defp check_plan(%{interval: interval, interval_count: count})
+       when interval in @intervals and is_integer(count) and count > 0 do
+    :ok
+  end
+
+  defp check_plan(plan) do
+    plan_error(plan)
+  end
+
+  defp plan_error(plan) do
+    {:error, {Subscription.PlanError, "The plan #{inspect(plan)} is invalid."}}
+  end
 
   # Advances `current_interval_started` by the plan's interval count in
   # months, rolling over year boundaries recursively. Returns the resulting
