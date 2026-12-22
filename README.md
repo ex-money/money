@@ -973,4 +973,4 @@ This is outside the domain of `Money`.
 
 ## License
 
-Money is released under the Apache License, Version 2.0. See [LICENSE.md](https://github.com/ex-money/money/blob/v6.5.0/LICENSE.md).
+Money is released under the Apache License, Version 2.0. See [LICENSE.md](https://github.com/ex-money/money/blob/v6.5.1/LICENSE.md).

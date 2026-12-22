@@ -2,6 +2,14 @@
 
 **Note** `ex_money` 5.17.0 and later is supported on Elixir 1.12 and later versions only.
 
+## Money v6.5.1
+
+This is the changelog for Money v6.5.1, which is not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+
+### Enhancements
+
+* Without the optional `:digital_token` package, `Money.parse/2`, and `Money.new/3` with a string currency, no longer search the code path for it on every call in `mix` and `iex`. Thanks to @alan for #215.
+
 ## Money v6.5.0
 
 This is the changelog for Money v6.5.0 released on December 16th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)

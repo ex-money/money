@@ -37,7 +37,7 @@ defmodule Money do
   import Kernel, except: [round: 1, abs: 1]
 
   # `:digital_token` is an optional dependency. Runtime call sites are all
-  # guarded with `Code.ensure_loaded?(DigitalToken)`, but the compiler still
+  # guarded with `digital_token_available?/0`, but the compiler still
   # warns about unknown remote calls. Suppress those warnings.
   @compile {:no_warn_undefined, DigitalToken}
   @digital_token Localize.Utils.Code.ensure_compiled?(DigitalToken)
@@ -822,7 +822,7 @@ defmodule Money do
   end
 
   defp shared_token_name(text) do
-    if @digital_token and not Localize.Currency.known_currency_code?(text) do
+    if digital_token_available?() and not Localize.Currency.known_currency_code?(text) do
       token_id(text, [])
     else
       :error
@@ -835,7 +835,7 @@ defmodule Money do
   # without it nothing is looked up and no text is ambiguous. As before,
   # tokens are not tried for a fuzzy match.
   defp put_token_resolver(parse_options, nil) do
-    if @digital_token do
+    if digital_token_available?() do
       Keyword.put(parse_options, :caller_currency, &token_currency/1)
     else
       parse_options
@@ -870,7 +870,7 @@ defmodule Money do
   # symbol. The symbol is the one `to_string/2` writes, so "₿1.234" parses
   # back.
   defp maybe_token(text) do
-    if @digital_token do
+    if digital_token_available?() do
       case token_id(text, []) do
         {:ok, token_id} -> {:ok, token_id}
         {:error, _shared_name} -> :error
@@ -1109,7 +1109,7 @@ defmodule Money do
   end
 
   defp digital_token_symbol(token_id) when is_binary(token_id) do
-    if @digital_token do
+    if digital_token_available?() do
       symbols = apply(DigitalToken, :symbols, [])
       Map.get(symbols, token_id) || digital_token_short_name(token_id)
     else
@@ -4159,8 +4159,21 @@ defmodule Money do
     {Money.UnknownCurrencyError, "The currency #{inspect(currency)} is not known."}
   end
 
+  # Whether the optional `:digital_token` package can be called. Both checks
+  # are needed. Without the package the compile-time one answers `false` at
+  # once, where in interactive mode (mix and iex) `Code.ensure_loaded?/1`
+  # searches the code path on every call. With it the runtime one still has
+  # to ask, since Mix does not recompile `ex_money` when a project removes
+  # `:digital_token`, or when an umbrella application without it shares a
+  # build with one that has it.
+  @doc false
+  @spec digital_token_available?() :: boolean()
+  def digital_token_available? do
+    @digital_token and Code.ensure_loaded?(DigitalToken)
+  end
+
   defp validate_digital_token(currency_code, options, original_error) do
-    if @digital_token do
+    if digital_token_available?() do
       case token_id(currency_code, options) do
         {:ok, token_id} -> {:ok, token_id}
         {:error, _shared_name} = error -> error
@@ -4365,7 +4378,7 @@ defmodule Money do
   end
 
   defp digital_token?(currency) do
-    @digital_token and match?({:ok, _token_id}, token_id(currency, []))
+    digital_token_available?() and match?({:ok, _token_id}, token_id(currency, []))
   end
 
   defp separators_currency(currency, locale) do

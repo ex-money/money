@@ -130,4 +130,49 @@ if Code.ensure_loaded?(DigitalToken) do
       end
     end
   end
+
+  # Not async: it takes the package away from the whole node, as a project
+  # that removes it does, while `ex_money` stays compiled with it.
+  defmodule Money.DigitalToken.RemovedTest do
+    use ExUnit.Case, async: false
+
+    @token_id "4H95J0R2X"
+
+    setup do
+      ebin =
+        :digital_token
+        |> Application.app_dir("ebin")
+        |> String.to_charlist()
+
+      on_exit(fn ->
+        :code.add_pathz(ebin)
+        {:module, DigitalToken} = Code.ensure_loaded(DigitalToken)
+      end)
+
+      true = :code.del_path(ebin)
+      :code.purge(DigitalToken)
+      :code.delete(DigitalToken)
+      refute Code.ensure_loaded?(DigitalToken)
+      :ok
+    end
+
+    test "currencies are read as they are without the package" do
+      assert Money.parse("$1.50", locale: "en") == Money.new(:USD, "1.50")
+      assert Money.new("USD", "1.50") == Money.new(:USD, "1.50")
+    end
+
+    test "a token name is an unknown currency" do
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.new("BTC", 1)
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.new("BTC", "1.5")
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.parse("BTC 1.5", locale: "en")
+      assert {:error, {Money.UnknownCurrencyError, _}} = Money.parse("wibble 1", locale: "en")
+    end
+
+    test "a money already in a token is written with its identifier" do
+      money = %Money{currency: @token_id, amount: Decimal.new("1.5")}
+
+      assert inspect(money) == ~s|Money.new("4H95J0R2X", "1.5")|
+      assert Money.to_string(money) == {:ok, "4H95J0R2X1.5"}
+    end
+  end
 end
