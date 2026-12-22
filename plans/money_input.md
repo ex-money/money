@@ -1,8 +1,8 @@
 # `money_input` — localizable number and money form input with Phoenix LiveView component
 
-**Status:** planning, 2026-05-15
+**Status:** implemented (v0.1.0), 2026-12-22
 
-**Owner:** Money maintainers
+The version is that of the separate package [`ex_money_input`](https://hex.pm/packages/ex_money_input), which holds `<.money_input>` and `<.currency_picker>`. `<.number_input>` is in [`localize_number_inputs`](https://hex.pm/packages/localize_number_inputs). Their documentation is the reference where it differs from the design below.
 
 **Companion plans:**
 

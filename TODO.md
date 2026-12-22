@@ -6,8 +6,6 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 * [ ] **Review PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback. Two retriever crashes (a callback returning the wrong shape, a `DateTime` near year 9999), a breaking change for date-only services and no CHANGELOG entry remain.
 
-* [ ] **Money form input** — a localizable number and money input with a Phoenix LiveView component. Design in [plans/money_input.md](plans/money_input.md).
-
 * [ ] **Tax labels and display helpers** — snapshot tax rates and their display. Design in [plans/money_tax.md](plans/money_tax.md).
 
 ## Deferred
@@ -39,3 +37,5 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 * [x] **Round subscription credits once** — credits and credit days come from exact values through `Money.Proration`, over the days of the current interval. 2026-12-22, for v6.6.0.
 
 * [x] **Release exact arithmetic and total functions** — `Money.Arithmetic` and `Money.Rounding` cores, errors instead of exceptions, and Lynx proofs of every candidate in [plans/formal-verification.md](plans/formal-verification.md). 2026-12-16, v6.5.0.
+
+* [x] **Money form input** — `<.money_input>` and `<.currency_picker>`, published as the separate package [`ex_money_input`](https://hex.pm/packages/ex_money_input), whose own `TODO.md` tracks what is left. Design in [plans/money_input.md](plans/money_input.md). 2026-05-15, `ex_money_input` v0.1.0.
