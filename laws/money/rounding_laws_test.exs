@@ -13,13 +13,15 @@ defmodule Money.RoundingLawsTest do
   # `sub/2` and `mult/2`: A1; for `add_money/2` and `sub_money/2`: A2; for
   # `compare_money/2`: C1 and C2; for `sum_money/1`: M1 and M2; for
   # `negate_money/1` and `abs_money/1`: N1 to N4; for `convert/3` and
-  # `cross_rate/2`: X1 and X2; and for
-  # `Money.Arithmetic.div/2`: A3. The lemmas they use are in
+  # `cross_rate/2`: X1 and X2; for `Money.Arithmetic.div/2`: A3; and for
+  # `Money.Proration.credit/6` and `credit_days/6`, the core of
+  # `Money.Subscription`'s credits: Z1 to Z5. The lemmas they use are in
   # `rounding_lemmas/`: `RoundingLemmas.lean`, `SplittingLemmas.lean`,
   # `SpreadingLemmas.lean`, `IntegerLemmas.lean`, `FractionLemmas.lean`,
-  # `DivisionLemmas.lean` and `SumLemmas.lean`.
+  # `DivisionLemmas.lean`, `SumLemmas.lean` and `ProrationLemmas.lean`.
 
   alias Money.Arithmetic
+  alias Money.Proration
   alias Money.Rounding
 
   # The per-mode case analyses of R3 to R5 take about 35 seconds uncached here,
@@ -688,6 +690,90 @@ defmodule Money.RoundingLawsTest do
   end
 
   def summed?(_result, _currency, _entries) do
+    false
+  end
+
+  # Z1: the result has exactly `digits` fraction digits and the sign of the
+  # exact credit, whose value is `value * 10^exp / plan_days`, and is the
+  # whole number of units that the mode chooses for it.
+  def prorated?(
+        {:ok, %Decimal{sign: sign, coef: coef, exp: rounded_exp}},
+        {value, exp, plan_days},
+        digits,
+        increment,
+        mode
+      )
+      when is_integer(coef) and coef >= 0 do
+    {numerator, denominator} = exact_fraction(abs(value), exp + digits, increment)
+
+    rounded_exp == -digits and sign == value_sign(value) and rem(coef, increment) == 0 and
+      chosen?(mode, sign, div(coef, increment), numerator, denominator * plan_days)
+  end
+
+  def prorated?(_result, _exact, _digits, _increment, _mode) do
+    false
+  end
+
+  def value_sign(value) when value < 0 do
+    -1
+  end
+
+  def value_sign(_value) do
+    1
+  end
+
+  # Z2: a credit that is not negative and at most the rounded price, both
+  # at one exponent.
+  def within_price?(
+        {:ok, %Decimal{sign: 1, coef: credit, exp: exp}},
+        {:ok, %Decimal{sign: 1, coef: price, exp: price_exp}}
+      )
+      when is_integer(credit) do
+    exp == price_exp and credit >= 0 and credit <= price
+  end
+
+  def within_price?(_credit, _price) do
+    false
+  end
+
+  # Z3 and Z5: a whole number of days that is the one the mode chooses for
+  # `value / cost`, with the quotient's sign.
+  def funds?({:ok, days}, value, cost, mode) when is_integer(days) do
+    sign = value_sign(value * cost)
+
+    days == sign * abs(days) and chosen?(mode, sign, abs(days), abs(value), abs(cost))
+  end
+
+  def funds?(_result, _value, _cost, _mode) do
+    false
+  end
+
+  # Z5: the lower of two operands' exponents, and an operand's value as an
+  # integer number of `10 ^ lowest`.
+  def operand_lowest({_left_sign, _left_coef, left_exp}, {_sign, _coef, exp}) do
+    min(left_exp, exp)
+  end
+
+  def operand_value({sign, coef, exp}, lowest) do
+    value_at(sign, coef, exp, lowest)
+  end
+
+  # Z4: the days of a free plan that a value buys: none for no value, and
+  # an error for any other.
+  def free_plan_days(0) do
+    {:ok, 0}
+  end
+
+  def free_plan_days(_value) do
+    {:error, :zero_price}
+  end
+
+  # Z4: a finite price with an exponent in range.
+  def price?(%Decimal{sign: sign, coef: coef, exp: exp}) do
+    operand?({sign, coef, exp})
+  end
+
+  def price?(_price) do
     false
   end
 
@@ -2140,5 +2226,298 @@ defmodule Money.RoundingLawsTest do
             simp [Lynx.Term.isMember, Lynx.Except.andAlso]
         · simp at requires
       """
+
+    # Z1: the credit is rounded once from its exact value.
+    law credit_prorates(sign, coef, exp, remaining, plan_days, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(remaining) and is_integer(plan_days) and
+          plan_days >= 1 and is_integer(digits) and digits >= 0 and is_integer(increment) and
+          increment > 0 and mode?(mode),
+      ensures:
+        prorated?(
+          Proration.credit(
+            decimal(sign, coef, exp),
+            remaining,
+            plan_days,
+            digits,
+            increment,
+            mode
+          ),
+          {sign * coef * remaining, exp, plan_days},
+          digits,
+          increment,
+          mode
+        ),
+      proof: ~LEAN"""
+      simp only [«credit_prorates:requires/8», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, ri⟩, pi⟩, pp⟩, di⟩, dn⟩, ii⟩, ip⟩, moded⟩ :=
+        requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨r, rfl⟩ := integer_of ri
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have days := ge_of pp
+      have positive := gt_of ip
+      have credited := credit_eval m named s c e r p d i sign_one (ge_of cn) (ge_of ea) (le_of eb)
+        days (ge_of dn) positive
+      have shaped := prorated_eval m named (s * c * r) e p d i days positive
+      simp [«credit_prorates:ensures/8», decimal_eval, credited, shaped]
+      """
+
+    # Z2: for a price that is not negative and from none to all of the days
+    # remaining, the credit is not negative and is at most the price rounded
+    # in the same mode.
+    law credit_within_price(coef, exp, remaining, plan_days, digits, increment, mode),
+      requires:
+        is_integer(coef) and coef >= 0 and is_integer(exp) and exp >= -6176 and exp <= 6144 and
+          is_integer(remaining) and remaining >= 0 and is_integer(plan_days) and
+          plan_days >= 1 and remaining <= plan_days and is_integer(digits) and digits >= 0 and
+          is_integer(increment) and increment > 0 and mode?(mode),
+      ensures:
+        within_price?(
+          Proration.credit(
+            decimal(1, coef, exp),
+            remaining,
+            plan_days,
+            digits,
+            increment,
+            mode
+          ),
+          Rounding.round_decimal(decimal(1, coef, exp), digits, increment, mode)
+        ),
+      proof: ~LEAN"""
+      simp only [«credit_within_price:requires/7», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨ci, cn⟩, ei⟩, ea⟩, eb⟩, ri⟩, rn⟩, pi⟩, pp⟩, within⟩, di⟩, dn⟩, ii⟩, ip⟩,
+        moded⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨r, rfl⟩ := integer_of ri
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨d, rfl⟩ := integer_of di
+      obtain ⟨i, rfl⟩ := integer_of ii
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      have nonneg := ge_of cn
+      have left := ge_of rn
+      have positive := gt_of ip
+      have product : 0 ≤ c * r := Int.mul_nonneg nonneg left
+      have credited := credit_eval m named 1 c e r p d i (Or.inl rfl) nonneg (ge_of ea) (le_of eb)
+        (ge_of pp) (ge_of dn) positive
+      have sign : signOf (1 * c * r) = 1 := by
+        rw [Int.one_mul]
+        unfold signOf
+        split
+        · omega
+        · rfl
+      have size : ((1 * c * r).natAbs : Int) = c * r := by
+        rw [Int.one_mul]
+        omega
+      rw [sign, size] at credited
+      have priced := round_decimal_eval m named 1 c e d i (Or.inl rfl) nonneg (le_of eb) (ge_of dn)
+        positive
+      have most := credit_at_most m named c e r p d i nonneg left (le_of within) (ge_of pp) positive
+      have least := quotient_nonneg m 1 (c * r) e d i p product positive (ge_of pp)
+      simp only [decimalTerm] at credited priced
+      simp [«credit_within_price:ensures/7», «decimal/3», «within_price?/2», credited, priced,
+        Lynx.Term.getMapKeys, most, least]
+      """
+
+    # Z3: changing to a plan with the same price and the same days gives back
+    # exactly the days remaining, in every mode.
+    law credit_days_same_plan(sign, coef, exp, remaining, plan_days, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 1 and is_integer(exp) and
+          exp >= -6176 and exp <= 6144 and is_integer(remaining) and is_integer(plan_days) and
+          plan_days >= 1 and mode?(mode),
+      ensures:
+        Proration.credit_days(
+          decimal(sign, coef, exp),
+          remaining,
+          plan_days,
+          decimal(sign, coef, exp),
+          plan_days,
+          mode
+        ) == {:ok, remaining},
+      proof: ~LEAN"""
+      simp only [«credit_days_same_plan:requires/6», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, ea⟩, eb⟩, ri⟩, pi⟩, pp⟩, moded⟩ := requires
+      obtain ⟨c, rfl⟩ := integer_of ci
+      obtain ⟨e, rfl⟩ := integer_of ei
+      obtain ⟨r, rfl⟩ := integer_of ri
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+        rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+      have priced := ge_of cn
+      have days := ge_of pp
+      have nonneg : 0 ≤ c := by omega
+      have cost : s * c * p ≠ 0 := by
+        have price : s * c ≠ 0 := Int.mul_ne_zero (by omega) (by omega)
+        exact Int.mul_ne_zero price (by omega)
+      have funded := credit_days_eval m named s c e r p s c e p sign_one nonneg (ge_of ea) (le_of eb)
+        sign_one nonneg (ge_of ea) (le_of eb) days days
+      have value : s * c * r * p * powerOver e e = r * (s * c * p) := by
+        rw [powerOver_self, Int.mul_one, Int.mul_comm (s * c) r, Int.mul_assoc]
+      rw [value, powerOver_self, Int.mul_one, days_funded_eval m named _ _ cost,
+        ratio_whole m _ r cost] at funded
+      simp [«credit_days_same_plan:ensures/6», decimal_eval, funded]
+      """
+
+    # Z5: the credit days are the value of the days remaining over the new
+    # plan's daily price, rounded once from their exact quotient. The value
+    # and the cost are compared as integers at the lower of the two exponents.
+    law credit_days_prorates(price, remaining, plan_days, new_price, new_plan_days, mode),
+      requires:
+        operand?(price) and operand?(new_price) and elem(new_price, 1) >= 1 and
+          is_integer(remaining) and is_integer(plan_days) and plan_days >= 1 and
+          is_integer(new_plan_days) and new_plan_days >= 1 and mode?(mode),
+      ensures:
+        funds?(
+          Proration.credit_days(
+            operand_decimal(price),
+            remaining,
+            plan_days,
+            operand_decimal(new_price),
+            new_plan_days,
+            mode
+          ),
+          operand_value(price, operand_lowest(price, new_price)) * remaining * new_plan_days,
+          operand_value(new_price, operand_lowest(price, new_price)) * plan_days,
+          mode
+        ),
+      proof: ~LEAN"""
+      simp only [«credit_days_prorates:requires/6», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨left, right⟩, priced⟩, ri⟩, pi⟩, pp⟩, ni⟩, np⟩, moded⟩ := requires
+      obtain ⟨s, c, e, rfl, signed, nonneg, above, bounded⟩ := operand_of left
+      obtain ⟨s', c', e', rfl, signed', nonneg', above', bounded'⟩ := operand_of right
+      obtain ⟨r, rfl⟩ := integer_of ri
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨n, rfl⟩ := integer_of ni
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      have days := ge_of pp
+      have days' := ge_of np
+      have funded := credit_days_eval m named s c e r p s' c' e' n signed nonneg above bounded signed'
+        nonneg' above' bounded' days days'
+      have price : 1 ≤ c' := by simpa using priced
+      have cost : s' * c' * p * powerOver e' e ≠ 0 := by
+        have power := powerOver_positive e' e
+        have price' : s' * c' ≠ 0 := Int.mul_ne_zero (by omega) (by omega)
+        exact Int.mul_ne_zero (Int.mul_ne_zero price' (by omega)) (by omega)
+      rw [days_funded_eval m named _ _ cost] at funded
+      have chosen := funds_eval m named (s * c * r * n * powerOver e e') _ cost
+      have value1 := value_at_eval s c e (min e e') (by omega)
+      have value2 := value_at_eval s' c' e' (min e e') (by omega)
+      have order1 : s * c * 10 ^ (e - min e e').toNat * r * n = s * c * r * n * powerOver e e' := by
+        unfold powerOver
+        simp only [Int.mul_assoc, Int.mul_comm, Int.mul_left_comm]
+      have order2 : s' * c' * 10 ^ (e' - min e e').toNat * p = s' * c' * p * powerOver e' e := by
+        unfold powerOver
+        rw [Int.min_comm e e', Int.mul_right_comm]
+      simp [«credit_days_prorates:ensures/6», «operand_decimal/1», «operand_lowest/2»,
+        «operand_value/2», decimal_eval, funded, value1, value2, order1, order2, chosen]
+      """
+
+    # Z4: a free plan has no days to give for a value, and gives none for no
+    # value.
+    law credit_days_free_plan(price, remaining, plan_days, new_price, new_plan_days, mode),
+      requires:
+        operand?(price) and operand?(new_price) and elem(new_price, 1) == 0 and
+          is_integer(remaining) and is_integer(plan_days) and plan_days >= 1 and
+          is_integer(new_plan_days) and new_plan_days >= 1 and mode?(mode),
+      ensures:
+        Proration.credit_days(
+          operand_decimal(price),
+          remaining,
+          plan_days,
+          operand_decimal(new_price),
+          new_plan_days,
+          mode
+        ) == free_plan_days(elem(price, 1) * remaining),
+      proof: ~LEAN"""
+      simp only [«credit_days_free_plan:requires/6», Lynx.Term.true,
+        Lynx.Except.andAlso_eq_true] at requires
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨left, right⟩, free⟩, ri⟩, pi⟩, pp⟩, ni⟩, np⟩, moded⟩ := requires
+      obtain ⟨s, c, e, rfl, signed, nonneg, above, bounded⟩ := operand_of left
+      obtain ⟨s', c', e', rfl, signed', nonneg', above', bounded'⟩ := operand_of right
+      obtain ⟨r, rfl⟩ := integer_of ri
+      obtain ⟨p, rfl⟩ := integer_of pi
+      obtain ⟨n, rfl⟩ := integer_of ni
+      obtain ⟨m, rfl, named⟩ := mode_of moded
+      have days := ge_of pp
+      have days' := ge_of np
+      have funded := credit_days_eval m named s c e r p s' c' e' n signed nonneg above bounded signed'
+        nonneg' above' bounded' days days'
+      have price : c' = 0 := by simpa using free
+      subst price
+      have power := powerOver_positive e e'
+      have worth : s * c * r * n * powerOver e e' = 0 ↔ c * r = 0 := by
+        simp only [Int.mul_eq_zero]
+        omega
+      by_cases zero : c * r = 0
+      · rw [worth.mpr zero] at funded
+        simp [«credit_days_free_plan:ensures/6», «operand_decimal/1», decimal_eval, funded, zero,
+          Proration.«days_funded/3», «free_plan_days/1»]
+      · have some := mt worth.mp zero
+        generalize s * c * r * n * powerOver e e' = value at funded some
+        simp [«credit_days_free_plan:ensures/6», «operand_decimal/1», decimal_eval, funded, zero, some,
+          Proration.«days_funded/3», «free_plan_days/1»]
+      """
+
+    # Z4: whatever terms they are given, arguments outside their ranges are an
+    # error rather than an exception.
+    law credit_refuses_invalid_arguments(
+          price,
+          remaining,
+          plan_days,
+          digits,
+          increment,
+          mode
+        ),
+        requires:
+          not (price?(price) and is_integer(remaining) and is_integer(plan_days) and
+                 plan_days >= 1 and is_integer(digits) and digits >= 0 and
+                 is_integer(increment) and increment > 0 and mode?(mode)),
+        ensures:
+          invalid_error?(Proration.credit(price, remaining, plan_days, digits, increment, mode)),
+        proof: ~LEAN"""
+        rcases credit_guarded price remaining plan_days digits increment mode with
+          ⟨priced, r, p, d, i, m, rfl, rfl, rfl, rfl, rfl, days, digits, positive, named⟩ | refused
+        · simp [«credit_refuses_invalid_arguments:requires/6», priced_eval priced, mode_eval named, days,
+            digits, positive, Erlang.erlang.«not/1»] at requires
+        · simp [«credit_refuses_invalid_arguments:ensures/6», refused, «invalid_error?/1»]
+        """
+
+    law credit_days_refuses_invalid_arguments(
+          price,
+          remaining,
+          plan_days,
+          new_price,
+          new_plan_days,
+          mode
+        ),
+        requires:
+          not (price?(price) and is_integer(remaining) and is_integer(plan_days) and
+                 plan_days >= 1 and price?(new_price) and is_integer(new_plan_days) and
+                 new_plan_days >= 1 and mode?(mode)),
+        ensures:
+          invalid_error?(
+            Proration.credit_days(price, remaining, plan_days, new_price, new_plan_days, mode)
+          ),
+        proof: ~LEAN"""
+        rcases credit_days_guarded price remaining plan_days new_price new_plan_days mode with
+          ⟨priced, priced', r, p, n, m, rfl, rfl, rfl, rfl, days, days', named⟩ | refused
+        · simp [«credit_days_refuses_invalid_arguments:requires/6», priced_eval priced,
+            priced_eval priced', mode_eval named, days, days', Erlang.erlang.«not/1»] at requires
+        · simp [«credit_days_refuses_invalid_arguments:ensures/6», refused, «invalid_error?/1»]
+        """
   end
 end

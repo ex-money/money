@@ -4,8 +4,6 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Open
 
-* [ ] **Prove subscription proration** — laws over `Money.Proration`: the credit is the exact value rounded once, never negative nor more than the rounded price while the interval lasts, and a plan of the same price and length gives back the days left. Tasks in [plans/formal-verification.md](plans/formal-verification.md).
-
 * [ ] **Keep the billing day in subscription intervals** — `Money.Subscription.current_interval_start_date/2` steps from interval to interval without the anchor day, so a monthly plan from January 31st is on the 28th from March on, and a yearly plan from February 29th gives the invalid date 2025-02-29, on which `plan_days/3` raises.
 
 * [ ] **Decide what an effective date outside the current interval means** — `Money.Subscription.change_plan/3` accepts one, giving a negative credit after the interval's end and a credit above the price before its start.
@@ -29,6 +27,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 * [ ] **Prove `Money.Financial`** — it computes with floats and `:math.pow/2`, which Lynx treats as opaque. Revive if it moves to decimal arithmetic.
 
 ## Done
+
+* [x] **Prove subscription proration** — laws Z1 to Z5 over `Money.Proration` in [plans/formal-verification.md](plans/formal-verification.md). 2026-12-22, for v6.5.1.
 
 * [x] **Round subscription credits once** — credits and credit days come from exact values through `Money.Proration`, over the days of the current interval. 2026-12-22, for v6.5.1.
 

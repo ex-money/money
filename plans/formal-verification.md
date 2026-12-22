@@ -36,6 +36,7 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 | `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Exact with integers since 6.5.0 | NaN and non-money raised, fixed for 6.5.0 |
 | `to_currency/3` and `cross_rate/3` | Every conversion and cross-currency sum | One rounding since 6.5.0 | Bad rates converted or raised, fixed for 6.5.0 |
 | `sum/2` | Totals | Exact in one currency since 6.5.0 | Raised for an empty list, non-money and an add error part-way, fixed for 6.5.0 |
+| `Money.Subscription` credits | Plan changes part-way through an interval | Exact, one rounding since 6.5.1 | Rounded early, over the days of the wrong interval, fixed for 6.5.1 |
 | `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
 
 `Money.round/2` ranks first because three other core functions call it and because rounding is where money is visibly gained or lost. `split/3` ranks second: its whole contract is conservation, which is what a law states and a sample cannot. The integer conversions are the boundary to card processors, and their laws are short once rounding is pure, so they come third. Arithmetic is mostly Decimal's correctness, and Money's own part, the currency check, is a few lines. `put_fraction/2` needs a rewrite before a law is worth writing. `Money.Financial` works in floats, which a law can only treat as opaque.
@@ -190,9 +191,9 @@ The spike set this up on this branch, following Localize:
 
 ## Tasks
 
-* [ ] **Prove Z1 to Z4 for proration** — over `Money.Proration`. Z1: `credit/6` is `price × remaining ÷ days` rounded once to the neighbour the mode chooses; Z2: for a price that is not negative and 0 to `days` days remaining, the credit is not negative and at most the price rounded the same way; Z3: `credit_days/6` with the same price and days gives back the days remaining; Z4: a zero price for the new plan and a non-zero value give `{:error, :zero_price}`, and arguments outside their ranges `{:error, :invalid_arguments}`.
-
 ### Done
+
+* [x] **Prove Z1 to Z5 for proration** — over `Money.Proration`, the core of `Money.Subscription`'s credits. `credit_prorates/8` (Z1): the credit is the price times the days remaining over the plan's days, rounded once to the neighbour the mode chooses; `credit_within_price/7` (Z2): for a price that is not negative and none to all of the days remaining, the credit is not negative and at most the price rounded in the same mode; `credit_days_same_plan/6` (Z3): the same price and days give back exactly the days remaining, in every mode; `credit_days_free_plan/6`, `credit_refuses_invalid_arguments/6` and `credit_days_refuses_invalid_arguments/6` (Z4): a free plan gives `{:error, :zero_price}` for a value and no days for none, and arguments outside their ranges, whatever terms they are, give `{:error, :invalid_arguments}`; and `credit_days_prorates/6` (Z5, added so that every valid argument is covered): the days are the exact quotient of the value by the new daily price, rounded once, for prices at any two exponents. The laws are about `Money.Proration`, not about the dates or the options `Money.Subscription` passes to it. 2026-12-22.
 
 * [x] **Prove X1 and X2 for conversion** — `Money.to_currency/3` and `cross_rate/3` check each rate where they look it up and convert through `Money.Arithmetic.convert/3` and `cross_rate/2`. `arithmetic_convert_divides/3` (X1): with positive finite rates, the conversion is `div/2` of the exact product of the amount and the target rate by the source rate, so A3 bounds it within half a unit in the 34th digit, and the cross rate likewise; `arithmetic_convert_refuses_rates/3` (X2): any rate that is not a positive finite decimal gives `{:error, :invalid_rate}`, whatever the amount. 2026-12-16.
 
