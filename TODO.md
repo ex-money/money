@@ -24,6 +24,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Done
 
+* [x] **Return errors from `Money.Subscription.new/3` for bad arguments** — a plan without a finite price, a date that does not exist and options that are not a keyword list return an error. 2026-12-22, for v6.6.0.
+
 * [x] **Return errors from `Money.Subscription.change_plan/3` for bad arguments** — plans in different currencies and invalid plans, subscriptions, dates and options return an error. 2026-12-22, for v6.6.0.
 
 * [x] **Recognise the extended interval after `prorate: :period`** — it is one interval, and a second change within it credits the price and the credit that extended it. 2026-12-22, for v6.6.0.

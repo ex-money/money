@@ -26,6 +26,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * `Money.Subscription.change_plan/3` returns `{:error, {exception, message}}` for plans in different currencies and for an invalid plan, subscription, date or option, where it raised. That includes a missing `:current_interval_started`, for which only `Money.Subscription.change_plan!/3` now raises.
 
+* `Money.Subscription.new/3` returns an error for a plan whose price is not a finite `t:Money.t/0`, and for a date that does not exist, where it accepted both. Options that are not a keyword list return an error, where they raised.
+
 * `Money.Subscription.Plan.new/3` refuses an `interval_count` of zero or less, for which `Money.Subscription.current_interval_start_date/2` never returned. The functions of `Money.Subscription` that change or start a plan return a `Money.Subscription.PlanError` for a map with such a count.
 
 * `Money.ExchangeRates.Retriever.reconfigure/2` cancels the scheduled retrieval of the latest rates. A retriever reconfigured to `retrieve_every: :never` no longer crashes when the old timer fires, and one given a new interval no longer retrieves on both. Thanks to @etareduction for #214.

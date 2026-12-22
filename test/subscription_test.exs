@@ -863,6 +863,55 @@ defmodule MoneySubscriptionTest do
     Subscription.change_plan!(subscription, plan, options)
   end
 
+  describe "new/3 with an invalid argument" do
+    test "returns an error for a plan without a usable price" do
+      for price <- [
+            nil,
+            10,
+            "10",
+            %Money{currency: :USD, amount: nil},
+            %Money{currency: :USD, amount: Decimal.new("NaN")},
+            %Money{currency: :USD, amount: Decimal.new("Infinity")}
+          ] do
+        bad = %{price: price, interval: :month, interval_count: 1}
+        assert_plan_error(Subscription.new(bad, ~D[2026-01-01]))
+        assert_raise Subscription.PlanError, fn -> Subscription.new!(bad, ~D[2026-01-01]) end
+      end
+
+      for bad <- [nil, :bogus, %{}, %{interval: :month, interval_count: 1}],
+          date <- [~D[2026-01-01], :bogus] do
+        assert_plan_error(Subscription.new(bad, date))
+      end
+    end
+
+    test "accepts a price of zero or less" do
+      for price <- ["0", "-5"] do
+        assert {:ok, %Subscription{}} = Subscription.new(plan(price), ~D[2026-01-01])
+      end
+    end
+
+    test "returns an error for an invalid date" do
+      for bad <- [
+            nil,
+            "2026-01-01",
+            %{~D[2026-01-01] | month: 13},
+            %{~D[2026-01-01] | day: nil},
+            %{~D[2026-01-01] | calendar: NoSuchCalendar}
+          ] do
+        assert {:error, {Subscription.DateError, message}} = Subscription.new(plan("10"), bad)
+        assert message == "The effective date #{inspect(bad, structs: false)} is invalid."
+        refute message =~ "Inspect.Error"
+      end
+    end
+
+    test "returns an error for options that are not a keyword list" do
+      for options <- [nil, :bogus, %{id: 1}, [1], [{:id, 1} | :improper]] do
+        assert {:error, {ArgumentError, "The options must be a keyword list" <> _}} =
+                 Subscription.new(plan("10"), ~D[2026-01-01], options)
+      end
+    end
+  end
+
   describe "change_plan/3 with an invalid argument" do
     setup do
       dated = [
@@ -1029,6 +1078,7 @@ defmodule MoneySubscriptionTest do
              Subscription.change_plan(current, plan("20"), options)
 
     assert message =~ "is invalid"
+    refute message =~ "Inspect.Error"
   end
 
   # Each of these once looped for ever or raised. A plan may be any map, so

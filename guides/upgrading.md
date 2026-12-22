@@ -254,6 +254,8 @@ iex> Money.Subscription.change_plan(dollars, dollars)
 {:error, {ArgumentError, "change_plan requires the option :current_interval_started"}}
 ```
 
+`Money.Subscription.new/3` returns an error for a plan whose price is not a finite money, and for a date that does not exist, such as one in month 13. Money 6.5.0 accepted both, and only a later change or bill showed the mistake.
+
 Code that rescues an exception from `change_plan/3` should match the error instead, or call `Money.Subscription.change_plan!/3`, which raises it.
 
 ## Same value, different digits

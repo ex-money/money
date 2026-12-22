@@ -159,7 +159,10 @@ defmodule Money.Subscription do
 
   * `{:ok, Money.Subscription.t}` or
 
-  * `{:error, {exception, message}}`
+  * `{:error, {exception, message}}`. The exception is `Money.Subscription.PlanError`
+    for a plan without a valid price, interval or interval count,
+    `Money.Subscription.DateError` for an invalid effective date, and `ArgumentError`
+    for options that are not a keyword list.
 
   ### Example
 
@@ -175,25 +178,13 @@ defmodule Money.Subscription do
   @spec new(plan :: Plan.t(), effective_date :: Date.t(), Keyword.t()) ::
           {:ok, Subscription.t()} | {:error, {module(), String.t()}}
 
-  def new(plan, effective_date, options \\ [])
-
-  def new(
-        %{price: _price, interval: _interval} = plan,
-        %{year: _year, month: _month, day: _day, calendar: _calendar} = effective_date,
-        options
-      ) do
-    with :ok <- check_plan(plan) do
+  def new(plan, effective_date, options \\ []) do
+    with :ok <- check_priced_plan(plan),
+         :ok <- check_date(effective_date, "effective date"),
+         :ok <- check_options(options) do
       options = Keyword.merge(default_subscription_options(), options)
       {:ok, new_subscription(plan, effective_date, options)}
     end
-  end
-
-  def new(%{price: _price, interval: _interval}, effective_date, _options) do
-    {:error, {Subscription.DateError, "The effective date #{inspect(effective_date)} is invalid."}}
-  end
-
-  def new(plan, %{year: _, month: _, day: _, calendar: _}, _options) do
-    plan_error(plan)
   end
 
   @doc """
@@ -1504,12 +1495,16 @@ defmodule Money.Subscription do
   # The options with their defaults. `:prorate`, `:round` and `:today` are checked
   # where the effective date uses them.
   defp change_plan_options(options) do
-    if Keyword.keyword?(options) do
-      options = Keyword.merge(default_options(), options)
+    with :ok <- check_options(options),
+         options = Keyword.merge(default_options(), options),
+         :ok <- check_effective(options[:effective], options) do
+      {:ok, options}
+    end
+  end
 
-      with :ok <- check_effective(options[:effective], options) do
-        {:ok, options}
-      end
+  defp check_options(options) do
+    if Keyword.keyword?(options) do
+      :ok
     else
       {:error, {ArgumentError, "The options must be a keyword list. Found #{inspect(options)}"}}
     end
@@ -1582,11 +1577,14 @@ defmodule Money.Subscription do
     {:error, {ArgumentError, "change_plan requires the option #{inspect(option)}"}}
   end
 
+  # A date that does not exist is shown as a map, since its own `inspect/1`
+  # may raise.
   defp check_date(date, name) do
     if valid_date?(date) do
       :ok
     else
-      {:error, {Subscription.DateError, "The #{name} #{inspect(date)} is invalid."}}
+      shown = inspect(date, structs: false)
+      {:error, {Subscription.DateError, "The #{name} #{shown} is invalid."}}
     end
   end
 
