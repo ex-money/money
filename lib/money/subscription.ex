@@ -443,7 +443,6 @@ defmodule Money.Subscription do
   """
   # @doc since: "2.3.0"
   @spec current_plan_start_date(Subscription.t()) :: Date.t() | nil
-  @dialyzer {:nowarn_function, current_plan_start_date: 1}
 
   def current_plan_start_date(%{plans: _plans} = subscription) do
     case current_plan(subscription) do
@@ -499,8 +498,6 @@ defmodule Money.Subscription do
   # @doc since: "2.3.0"
   @spec current_interval_start_date(Subscription.t() | {Change.t(), Plan.t()} | map(), Keyword.t()) ::
           Date.t() | {:error, {module(), String.t()}}
-
-  @dialyzer {:nowarn_function, current_interval_start_date: 2}
 
   def current_interval_start_date(subscription_or_changeset, options \\ [])
 
@@ -786,8 +783,6 @@ defmodule Money.Subscription do
           new_plan :: Plan.t(),
           options :: Keyword.t()
         ) :: {:ok, Change.t() | Subscription.t()} | {:error, {module(), String.t()}}
-
-  @dialyzer {:nowarn_function, change_plan: 3}
 
   def change_plan(subscription_or_plan, new_plan, options \\ [])
 
