@@ -4,7 +4,9 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Open
 
-* [ ] **Keep the billing day in subscription intervals** — `Money.Subscription.current_interval_start_date/2` steps from interval to interval without the anchor day, so a monthly plan from January 31st is on the 28th from March on, and a yearly plan from February 29th gives the invalid date 2025-02-29, on which `plan_days/3` raises.
+* [ ] **Recognise the extended interval after `prorate: :period`** — `Money.Subscription.current_interval_start_date/2` ignores the days of credit in the change, so a plan from January 15th extended to March 4th is said to start an interval on February 15th. It needs a decision on what a second change within that interval credits.
+
+* [ ] **Refuse a plan interval of no days** — `Money.Subscription.Plan.new/3` accepts an `interval_count` of `0`, for which `Money.Subscription.current_interval_start_date/2` never returns.
 
 * [ ] **Decide what an effective date outside the current interval means** — `Money.Subscription.change_plan/3` accepts one, giving a negative credit after the interval's end and a credit above the price before its start.
 
@@ -28,8 +30,10 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Done
 
-* [x] **Prove subscription proration** — laws Z1 to Z5 over `Money.Proration` in [plans/formal-verification.md](plans/formal-verification.md). 2026-12-22, for v6.5.1.
+* [x] **Keep the billing day in subscription intervals** — monthly and yearly plans keep the day of their first interval, through short months, leap years and plan changes. 2026-12-22, for v6.6.0.
 
-* [x] **Round subscription credits once** — credits and credit days come from exact values through `Money.Proration`, over the days of the current interval. 2026-12-22, for v6.5.1.
+* [x] **Prove subscription proration** — laws Z1 to Z5 over `Money.Proration` in [plans/formal-verification.md](plans/formal-verification.md). 2026-12-22, for v6.6.0.
+
+* [x] **Round subscription credits once** — credits and credit days come from exact values through `Money.Proration`, over the days of the current interval. 2026-12-22, for v6.6.0.
 
 * [x] **Release exact arithmetic and total functions** — `Money.Arithmetic` and `Money.Rounding` cores, errors instead of exceptions, and Lynx proofs of every candidate in [plans/formal-verification.md](plans/formal-verification.md). 2026-12-16, v6.5.0.

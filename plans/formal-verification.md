@@ -36,12 +36,12 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 | `compare/2`, `cmp/2`, `equal?/2` | Ordering, `min`, `max`, `clamp` | Exact with integers since 6.5.0 | NaN and non-money raised, fixed for 6.5.0 |
 | `to_currency/3` and `cross_rate/3` | Every conversion and cross-currency sum | One rounding since 6.5.0 | Bad rates converted or raised, fixed for 6.5.0 |
 | `sum/2` | Totals | Exact in one currency since 6.5.0 | Raised for an empty list, non-money and an add error part-way, fixed for 6.5.0 |
-| `Money.Subscription` credits | Plan changes part-way through an interval | Exact, one rounding since 6.5.1 | Rounded early, over the days of the wrong interval, fixed for 6.5.1 |
+| `Money.Subscription` credits | Plan changes part-way through an interval | Exact, one rounding since 6.6.0 | Rounded early, over the days of the wrong interval, fixed for 6.6.0 |
 | `Money.Financial` | Interest and present value | Float rates and `:math.pow/2` | Out of scope |
 
 `Money.round/2` ranks first because three other core functions call it and because rounding is where money is visibly gained or lost. `split/3` ranks second: its whole contract is conservation, which is what a law states and a sample cannot. The integer conversions are the boundary to card processors, and their laws are short once rounding is pure, so they come third. Arithmetic is mostly Decimal's correctness, and Money's own part, the currency check, is a few lines. `put_fraction/2` needs a rewrite before a law is worth writing. `Money.Financial` works in floats, which a law can only treat as opaque.
 
-Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions' dates and the currency store are out of scope: they read locale data, call services, or run processes. A subscription's credit is arithmetic, in `Money.Proration` since 6.5.1, and is in scope.
+Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions' dates and the currency store are out of scope: they read locale data, call services, or run processes. A subscription's credit is arithmetic, in `Money.Proration` since 6.6.0, and is in scope.
 
 ## Defects found while surveying
 

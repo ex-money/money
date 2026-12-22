@@ -2,9 +2,9 @@
 
 **Note** `ex_money` 5.17.0 and later is supported on Elixir 1.12 and later versions only.
 
-## Money v6.5.1
+## Money v6.6.0
 
-This is the changelog for Money v6.5.1, which is not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+This is the changelog for Money v6.6.0 released on December 22nd, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
 
 ### Bug Fixes
 
@@ -13,6 +13,10 @@ This is the changelog for Money v6.5.1, which is not yet released. For older cha
 * `Money.Subscription.change_plan/3` rounds the credit once and computes the credit days from its exact value through the new `Money.Proration`, whatever the caller's `Decimal.Context`. So 3 of 30 days left at USD 35 credit 3.50 (was 3.51), or 3 days of the same plan (was 4).
 
 * `Money.Subscription.change_plan/3` with `prorate: :period` returns `{:error, {exception, message}}` where it raised for a new plan with a price of zero, as does a current plan of no days. `:credit_period_ends` is `nil` when no days are applied, where it was the day before the change.
+
+* `Money.Subscription` keeps the billing day of monthly and yearly plans. A plan from January 31st bills on March 31st after February 28th (was March 28th), and `next_interval_starts/3` gives February 28th, 2025 for a yearly plan from February 29th, 2024, where it gave an invalid date.
+
+* `Money.Subscription.change_plan/3` bills a plan changed within an interval on the day of the change. A plan billed on the 31st and changed on February 10th next bills on March 10th, where it billed on March 31st.
 
 * `Money.ExchangeRates.Retriever.reconfigure/2` cancels the scheduled retrieval of the latest rates. A retriever reconfigured to `retrieve_every: :never` no longer crashes when the old timer fires, and one given a new interval no longer retrieves on both. Thanks to @etareduction for #214.
 

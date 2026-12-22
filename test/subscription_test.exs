@@ -434,6 +434,7 @@ defmodule MoneySubscriptionTest do
       end
     end
 
+    @tag :digital_token
     test "is a quotient of 34 digits in a digital token" do
       token = "X9J9K872S"
       current = Plan.new!(Money.new(token, "10"), :day, 30)
@@ -518,6 +519,145 @@ defmodule MoneySubscriptionTest do
       assert {:error, {ArgumentError, _}} =
                Subscription.change_plan(plan("1"), plan("2"), [round: :bogus] ++ options)
     end
+  end
+
+  describe "the billing day" do
+    test "is the start day of the first interval in every later one" do
+      for started <- Date.range(~D[2023-12-01], ~D[2024-12-31]),
+          {interval, count} <- [month: 1, month: 3, month: 13, year: 1, year: 3] do
+        subscription = Subscription.new!(plan("10", interval, count), started)
+
+        for index <- 0..14 do
+          starts = nth_interval(started, interval, count * index)
+          next_starts = nth_interval(started, interval, count * (index + 1))
+
+          for today <- [starts, Date.add(next_starts, -1)] do
+            assert Subscription.current_interval_start_date(subscription, today: today) == starts
+          end
+        end
+      end
+    end
+
+    test "is February 29th in leap years for a yearly plan that starts on it" do
+      subscription = Subscription.new!(plan("10", :year), ~D[2024-02-29])
+
+      for {today, starts} <- [
+            {~D[2025-02-27], ~D[2024-02-29]},
+            {~D[2025-02-28], ~D[2025-02-28]},
+            {~D[2028-02-28], ~D[2027-02-28]},
+            {~D[2028-02-29], ~D[2028-02-29]}
+          ] do
+        assert Subscription.current_interval_start_date(subscription, today: today) == starts
+      end
+
+      assert Subscription.plan_days(plan("10", :year), ~D[2024-02-29]) == 365
+      assert Subscription.days_remaining(plan("10", :year), ~D[2024-02-29], ~D[2025-02-27]) == 1
+    end
+
+    test "does not move an interval that started on another day" do
+      january = [first_interval_started: ~D[2026-01-31]]
+
+      assert Subscription.next_interval_starts(plan("1"), ~D[2026-02-10], january) ==
+               ~D[2026-03-10]
+
+      assert Subscription.next_interval_starts(plan("1"), ~D[2026-02-28], january) ==
+               ~D[2026-03-31]
+
+      assert Subscription.plan_days(plan("1"), ~D[2026-02-28], january) == 31
+      assert Subscription.days_remaining(plan("1"), ~D[2026-02-28], ~D[2026-03-01], january) == 30
+    end
+
+    test "is the change date for a plan changed within an interval" do
+      for prorate <- [:price, :period], effective <- [~D[2026-02-10], ~D[2026-02-27]] do
+        change = change(plan("31"), plan("100"), ~D[2026-01-31], effective, prorate: prorate)
+        next_starts = Date.shift(effective, month: 1)
+
+        assert change.next_interval_starts == Date.add(next_starts, change.credit_days_applied)
+      end
+
+      # February 28th is within the quarter that started on January 31st.
+      change = change(plan("90", :month, 3), plan("100"), ~D[2026-01-31], ~D[2026-02-28])
+      assert change.next_interval_starts == ~D[2026-03-28]
+    end
+
+    test "is kept by a plan changed on a billing day" do
+      subscription = Subscription.new!(plan("10"), ~D[2026-01-31])
+      changed = Subscription.change_plan!(subscription, plan("20"), today: ~D[2026-02-05])
+      {change, _plan} = Subscription.latest_plan(changed)
+
+      assert change.first_interval_starts == ~D[2026-02-28]
+      assert change.next_interval_starts == ~D[2026-03-31]
+
+      assert Subscription.current_interval_start_date(changed, today: ~D[2026-04-01]) ==
+               ~D[2026-03-31]
+
+      yearly = Subscription.change_plan!(changed, plan("90", :year), today: ~D[2026-03-05])
+      monthly = Subscription.change_plan!(yearly, plan("10"), today: ~D[2026-05-05])
+      {change, _plan} = Subscription.latest_plan(monthly)
+
+      assert change.first_interval_starts == ~D[2027-03-31]
+      assert change.next_interval_starts == ~D[2027-04-30]
+    end
+
+    test "is not carried through a plan of days" do
+      changed =
+        Subscription.new!(plan("10"), ~D[2026-01-31])
+        |> Subscription.change_plan!(plan("10", :day, 61), today: ~D[2026-02-05])
+        |> Subscription.change_plan!(plan("10"), today: ~D[2026-03-05])
+
+      {change, _plan} = Subscription.latest_plan(changed)
+
+      assert change.first_interval_starts == ~D[2026-04-30]
+      assert change.next_interval_starts == ~D[2026-05-30]
+    end
+
+    test "agrees between a change and the intervals of the subscription" do
+      for started <- Date.range(~D[2024-01-28], ~D[2024-03-02]),
+          current <- [plan("10"), plan("10", :month, 3), plan("10", :year)],
+          new <- [plan("20"), plan("20", :month, 2), plan("20", :year), plan("20", :day, 30)],
+          days <- [0, 1, 20, 28, 29, 30],
+          effective <- [:next_period, Date.add(started, days)] do
+        today = Date.add(started, days)
+
+        changed =
+          Subscription.new!(current, started)
+          |> Subscription.change_plan!(new, today: today, effective: effective)
+
+        {change, _plan} = Subscription.latest_plan(changed)
+        next_starts = change.next_interval_starts
+        options = [today: next_starts]
+
+        assert Subscription.current_interval_start_date(changed, options) == next_starts
+      end
+    end
+
+    test "is read from a change without the history of its subscription" do
+      change = %Change{
+        first_interval_starts: ~D[2026-02-28],
+        next_interval_starts: ~D[2026-03-31]
+      }
+
+      options = [today: ~D[2026-06-01]]
+
+      assert Subscription.current_interval_start_date({change, plan("1")}, options) ==
+               ~D[2026-05-31]
+
+      change = %Change{first_interval_starts: ~D[2026-02-28]}
+
+      assert Subscription.current_interval_start_date({change, plan("1")}, options) ==
+               ~D[2026-05-28]
+
+      options = [first_interval_started: ~D[2026-01-30]] ++ options
+
+      assert Subscription.current_interval_start_date({change, plan("1")}, options) ==
+               ~D[2026-05-30]
+    end
+  end
+
+  # The start of the interval `count` months or years after the first, from
+  # the first date alone.
+  defp nth_interval(started, interval, count) do
+    Date.shift(started, [{interval, count}])
   end
 
   defp plan(price, interval \\ :month, count \\ 1) do

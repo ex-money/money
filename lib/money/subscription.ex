@@ -464,16 +464,30 @@ defmodule Money.Subscription do
   * `:today` is a `Date.t` that represents today.
     The default is `Date.utc_today`
 
+  * `:first_interval_started` is the `Date.t` whose day of the month
+    is the billing day, when given a `{Change.t, Plan.t}` tuple. The
+    default is the day the change records. It is always taken from the
+    history of a subscription.
+
   ### Returns
 
-  * The `Date.t` that is the first date of the current interval
+  * The `Date.t` that is the first date of the current interval. A plan
+    that starts on the 31st has intervals that start on the last day of
+    a shorter month and on the 31st of a longer one.
 
-  ### Example
+  ### Examples
 
       iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
       iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-01])
       iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-02-15])
       ~D[2026-02-01]
+
+      iex> {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 100), :month)
+      iex> {:ok, subscription} = Money.Subscription.new(plan, ~D[2026-01-31])
+      iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-03-01])
+      ~D[2026-02-28]
+      iex> Money.Subscription.current_interval_start_date(subscription, today: ~D[2026-04-01])
+      ~D[2026-03-31]
 
   """
   # @doc since: "2.3.0"
@@ -484,35 +498,94 @@ defmodule Money.Subscription do
 
   def current_interval_start_date(subscription_or_changeset, options \\ [])
 
-  def current_interval_start_date(%{plans: _plans} = subscription, options) do
-    case current_plan(subscription, options) do
-      {changes, plan} ->
-        current_interval_start_date({changes, plan}, options)
+  def current_interval_start_date(%{plans: plans}, options) do
+    case Enum.drop_while(plans, &(not current_plan?(&1, options))) do
+      [changeset | _older] = started_plans ->
+        options = Keyword.put(options, :first_interval_started, billing_anchor(started_plans))
+        current_interval_start_date(changeset, options)
 
-      _ ->
+      [] ->
         {:error,
          {Money.Subscription.NoCurrentPlan, "There is no current plan for the subscription"}}
     end
   end
 
-  def current_interval_start_date({%Change{first_interval_starts: start_date}, plan}, options) do
-    next_interval_starts = next_interval_starts(plan, start_date)
-    options = Keyword.put_new(options, :today, Date.utc_today())
+  def current_interval_start_date({%Change{} = change, plan}, options) do
+    options =
+      options
+      |> Keyword.put_new(:today, Date.utc_today())
+      |> Keyword.put_new(:first_interval_started, change_anchor(change))
+
+    interval_start_date(plan, change.first_interval_starts, options)
+  end
+
+  # Steps from interval to interval until the one that has today in it.
+  # The anchor in `:first_interval_started` stays the same at every step,
+  # so a month shorter than the billing day does not move it.
+  defp interval_start_date(plan, start_date, options) do
+    next_interval_starts = next_interval_starts(plan, start_date, options)
 
     case compare_range(options[:today], start_date, next_interval_starts) do
       :between ->
         start_date
 
       :less ->
-        current_interval_start_date(
-          {%Change{first_interval_starts: next_interval_starts}, plan},
-          options
-        )
+        interval_start_date(plan, next_interval_starts, options)
 
       :greater ->
         {:error,
          {Money.Subscription.NoCurrentPlan, "The plan is not current for #{inspect(start_date)}"}}
     end
+  end
+
+  # The date whose day of the month is the billing day of the first of
+  # `plans`, which are in order from the latest to the oldest. A plan that
+  # started on a billing day of the plan before it has the same anchor.
+  defp billing_anchor([{change, _plan}]) do
+    change_anchor(change)
+  end
+
+  defp billing_anchor([{change, _plan} | [{older_change, older_plan} | _rest] = older]) do
+    started = change.first_interval_starts
+    anchor = billing_anchor(older)
+    options = [today: started, first_interval_started: anchor]
+
+    older_plan
+    |> interval_start_date(older_change.first_interval_starts, options)
+    |> keep_anchor(older_plan, started, anchor)
+  end
+
+  # A change that starts on the last day of a short month records the
+  # billing day in the start of its next interval, unless that has been
+  # moved by days of credit.
+  defp change_anchor(%Change{
+         first_interval_starts: %{day: first_day},
+         next_interval_starts: %{day: next_day} = next_interval_starts,
+         credit_days_applied: 0
+       })
+       when next_day > first_day do
+    next_interval_starts
+  end
+
+  defp change_anchor(%Change{first_interval_starts: first_interval_starts}) do
+    first_interval_starts
+  end
+
+  # The anchor of a plan that starts on `started`: that of the plan before
+  # it when `started` is one of its billing days, as `billing_day` says, and
+  # otherwise `started` itself. A plan of days or weeks has no billing day
+  # of the month to keep.
+  defp keep_anchor(%{} = billing_day, %{interval: interval}, started, anchor)
+       when interval in [:month, :year] do
+    if Date.compare(billing_day, started) == :eq do
+      anchor
+    else
+      started
+    end
+  end
+
+  defp keep_anchor(_billing_day, _plan, started, _anchor) do
+    started
   end
 
   defp compare_range(date, current, next) do
@@ -594,12 +667,13 @@ defmodule Money.Subscription do
     are `:down`, `:half_up`, `:half_even`, `:ceiling`, `:floor`, `:half_down`, `:up`.  The
     default is `:up`.
 
-  * `:first_interval_started` determines the anchor day for monthly billing.  For
-    example if a monthly plan starts on January 31st then the next period will start
+  * `:first_interval_started` determines the anchor day for monthly and yearly billing.
+    For example if a monthly plan starts on January 31st then the next period will start
     on February 28th (or 29th).  The period following that should, however, be March 31st.
     If `subscription_or_plan` is a `Money.Subscription.t` then the `:first_interval_started`
-    is automatically populated from the subscription. If `:first_interval_started` is
-    `nil` then the date defined by `:effective` is used.
+    is automatically populated from the subscription. The new plan keeps the anchor day
+    when it starts on a billing day of the current plan, and otherwise is billed on the day
+    it starts. The default is `:current_interval_started`.
 
   ### Returns
 
@@ -704,14 +778,14 @@ defmodule Money.Subscription do
   def change_plan(subscription_or_plan, new_plan, options \\ [])
 
   def change_plan(
-        %{plans: [{changes, %{price: %Money{currency: currency}} = current_plan} | _] = plans} =
+        %{plans: [{_changes, %{price: %Money{currency: currency}} = current_plan} | _] = plans} =
           subscription,
         %{price: %Money{currency: currency}} = new_plan,
         options
       ) do
     options =
       options
-      |> Keyword.put(:first_interval_started, changes.first_interval_starts)
+      |> Keyword.put(:first_interval_started, billing_anchor(plans))
       |> Keyword.put(:current_interval_started, current_interval_start_date(subscription, options))
       |> change_plan_options_from(default_options())
       |> Keyword.new()
@@ -788,13 +862,14 @@ defmodule Money.Subscription do
     first_interval_starts =
       next_interval_starts(current_plan, options[:current_interval_started], options)
 
+    new_options = new_plan_options(current_plan, first_interval_starts, options)
     zero = Money.zero(price.currency)
 
     {:ok,
      %Change{
        first_billing_amount: price,
        first_interval_starts: first_interval_starts,
-       next_interval_starts: next_interval_starts(new_plan, first_interval_starts, options),
+       next_interval_starts: next_interval_starts(new_plan, first_interval_starts, new_options),
        credit_amount_applied: zero,
        credit_amount: zero,
        credit_days_applied: 0,
@@ -813,10 +888,27 @@ defmodule Money.Subscription do
     # that is no longer in the store), and prorating one when the credit
     # cannot be applied. Either is returned as it is.
     current = current_interval(current_plan, effective_date, options)
+    new_options = new_plan_options(current_plan, effective_date, options)
 
     with {:ok, credit} <- plan_credit(current, options) do
-      prorate(new_plan, current, credit, effective_date, options[:prorate], options)
+      prorate(new_plan, current, credit, effective_date, options[:prorate], new_options)
     end
+  end
+
+  # The options for the intervals of a new plan that starts on `started`,
+  # with its own anchor.
+  defp new_plan_options(current_plan, started, options) do
+    current_started = options[:current_interval_started]
+
+    billing_day =
+      if Date.compare(started, current_started) == :eq do
+        current_started
+      else
+        next_interval_starts(current_plan, current_started, options)
+      end
+
+    anchor = keep_anchor(billing_day, current_plan, started, options[:first_interval_started])
+    Keyword.put(options, :first_interval_started, anchor)
   end
 
   # The price of the current plan's interval, the days it has and the days
@@ -971,6 +1063,16 @@ defmodule Money.Subscription do
 
   * `current_interval_started` is any `Date.t`
 
+  * `options` is a keyword list of options
+
+  ### Options
+
+  * `:first_interval_started` is the `Date.t` whose day of the month is
+    the billing day. A monthly plan that started on January 31st has an
+    interval from February 28th to March 31st, and one that started on
+    January 28th an interval from February 28th to March 28th. The default
+    is the day of `current_interval_started`.
+
   ### Returns
 
   The number of days in a plan interval.
@@ -1007,6 +1109,16 @@ defmodule Money.Subscription do
     `current_interval_started` and before the end of
     the `plan_days`
 
+  * `options` is a keyword list of options
+
+  ### Options
+
+  * `:first_interval_started` is the `Date.t` whose day of the month is
+    the billing day. A monthly plan that started on January 31st has an
+    interval from February 28th to March 31st, and one that started on
+    January 28th an interval from February 28th to March 28th. The default
+    is the day of `current_interval_started`.
+
   ### Returns
 
   The number of days remaining in a plan interval
@@ -1038,6 +1150,16 @@ defmodule Money.Subscription do
   * `:current_interval_started` is the `Date.t` that
     represents the start of the current interval
 
+  * `options` is a keyword list of options
+
+  ### Options
+
+  * `:first_interval_started` is the `Date.t` whose day of the month is
+    the billing day. A monthly plan that started on January 31st has an
+    interval from February 28th to March 31st, and one that started on
+    January 28th an interval from February 28th to March 28th. The default
+    is the day of `current_interval_started`.
+
   ### Returns
 
   The next interval start date as a `Date.t`.
@@ -1051,6 +1173,16 @@ defmodule Money.Subscription do
       iex> plan = Money.Subscription.Plan.new!(Money.new!(:USD, 100), :day, 30)
       iex> Money.Subscription.next_interval_starts(plan, ~D[2018-02-01])
       ~D[2018-03-03]
+
+      iex> plan = Money.Subscription.Plan.new!(Money.new!(:USD, 100), :month)
+      iex> Money.Subscription.next_interval_starts(plan, ~D[2018-02-28])
+      ~D[2018-03-28]
+      iex> Money.Subscription.next_interval_starts(plan, ~D[2018-02-28], first_interval_started: ~D[2018-01-31])
+      ~D[2018-03-31]
+
+      iex> plan = Money.Subscription.Plan.new!(Money.new!(:USD, 100), :year)
+      iex> Money.Subscription.next_interval_starts(plan, ~D[2024-02-29])
+      ~D[2025-02-28]
 
   """
   # @doc since: "2.3.0"
@@ -1084,15 +1216,12 @@ defmodule Money.Subscription do
 
   def next_interval_starts(
         %{interval: :month, interval_count: _count} = plan,
-        %{year: _year, month: _month, day: day, calendar: calendar} = current_interval_started,
+        %{year: _year, month: _month, day: _day, calendar: calendar} = current_interval_started,
         options
       ) do
     {year, month} = add_months(plan, current_interval_started, options)
-
-    day =
-      year
-      |> calendar.days_in_month(month)
-      |> min(max(day, preferred_day(options)))
+    billing_day = billing_day(current_interval_started, options)
+    day = min(billing_day, calendar.days_in_month(year, month))
 
     {:ok, next_interval_starts} = Date.new(year, month, day, calendar)
     next_interval_starts
@@ -1100,10 +1229,15 @@ defmodule Money.Subscription do
 
   def next_interval_starts(
         %{interval: :year, interval_count: count},
-        %{year: year} = current_interval_started,
-        _options
+        %{year: year, month: month, day: _day, calendar: calendar} = current_interval_started,
+        options
       ) do
-    %{current_interval_started | year: year + count}
+    year = year + count
+    month = min(month, months_in_year(%{current_interval_started | year: year}))
+    billing_day = billing_day(current_interval_started, options)
+    day = min(billing_day, calendar.days_in_month(year, month))
+
+    %{current_interval_started | year: year, month: month, day: day}
   end
 
   ## Helpers
@@ -1182,10 +1316,20 @@ defmodule Money.Subscription do
     raise ArgumentError, "change_plan requires the option #{inspect(opt)}"
   end
 
-  defp preferred_day(options) do
+  # The day of the month a plan is billed on: the anchor's day where the
+  # interval starts on the last day of a month too short for it, and
+  # otherwise the day the interval starts on.
+  defp billing_day(%{year: year, month: month, day: day, calendar: calendar}, options) do
     case Keyword.get(options, :first_interval_started) do
-      %{day: day} -> day
-      _ -> -1
+      %{day: anchor_day} when anchor_day > day ->
+        if day == calendar.days_in_month(year, month) do
+          anchor_day
+        else
+          day
+        end
+
+      _no_later_anchor ->
+        day
     end
   end
 end
