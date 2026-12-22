@@ -262,6 +262,54 @@ defmodule Money.CustomCurrencyTest do
     end
   end
 
+  # ── Digits and increments ─────────────────────────────────────
+
+  describe "digits and increments" do
+    test "new/2 refuses an increment that is not a non-negative integer" do
+      for option <- [:round_nearest, :cash_round_nearest],
+          value <- [0.05, 5.0, "0.05", "5", Decimal.new("0.05"), Decimal.new(5), -5, :five, false] do
+        assert {:error, %Money.InvalidCurrencyError{message: message}} =
+                 Money.Currency.new(:XBAD, [{:name, "Bad"}, {option, value}])
+
+        assert message ==
+                 "Invalid #{inspect(option)} for the currency :XBAD. It must be a " <>
+                   "non-negative integer in units of the last digit, such as 5 to round " <>
+                   "to 0.05 with 2 digits. Found #{inspect(value)}"
+
+        refute :XBAD in Money.Currency.private_currency_codes()
+      end
+    end
+
+    test "new/2 refuses digits that are not an integer from 0 to 6143" do
+      for option <- [:digits, :cash_digits],
+          value <- [-1, 6144, 2.0, "2", Decimal.new(2), :two, false] do
+        assert {:error, %Money.InvalidCurrencyError{message: message}} =
+                 Money.Currency.new(:XBAD, [{:name, "Bad"}, {option, value}])
+
+        assert message ==
+                 "Invalid #{inspect(option)} for the currency :XBAD. It must be an " <>
+                   "integer from 0 to 6143. Found #{inspect(value)}"
+
+        refute :XBAD in Money.Currency.private_currency_codes()
+      end
+    end
+
+    test "every accepted definition can be rounded" do
+      for digits <- [nil, 0, 3, 6143], increment <- [nil, 0, 1, 25] do
+        assert {:ok, currency} =
+                 Money.Currency.build(:XBLD,
+                   name: "Build",
+                   digits: digits,
+                   cash_digits: digits,
+                   round_nearest: increment,
+                   cash_round_nearest: increment
+                 )
+
+        assert Money.Rounding.currency_shaped?(currency)
+      end
+    end
+  end
+
   # ── Registry integration ──────────────────────────────────────
 
   describe "registry integration" do
@@ -488,6 +536,31 @@ defmodule Money.CustomCurrencyTest do
 
         assert log =~ "Ignoring invalid :custom_currencies entry :not_a_tuple"
         assert %Localize.Currency{code: :XBAD2} = Store.get(:XBAD2)
+      after
+        restore_config(:ex_money, :custom_currencies, previous)
+      end
+    end
+
+    test "an entry with an invalid increment is logged, skipped and not configured" do
+      previous = Application.get_env(:ex_money, :custom_currencies)
+
+      Application.put_env(:ex_money, :custom_currencies, [
+        {:XBDI, name: "Bad Increment", round_nearest: 0.05},
+        {:XGDI, name: "Good Increment", round_nearest: 5}
+      ])
+
+      try do
+        log =
+          capture_log(fn ->
+            assert :ok = Money.Application.register_custom_currencies()
+          end)
+
+        assert log =~ "Invalid :round_nearest for the currency :XBDI"
+        refute Money.Currency.configured?(:XBDI)
+        assert is_nil(Store.get(:XBDI))
+        assert Money.Currency.configured?(:XGDI)
+        assert %Localize.Currency{rounding: 5} = Store.get(:XGDI)
+        assert {:error, {Money.UnknownCurrencyError, _}} = Money.new(:XBDI, 1)
       after
         restore_config(:ex_money, :custom_currencies, previous)
       end

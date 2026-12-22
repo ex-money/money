@@ -2,7 +2,7 @@
 
 Most applications will see no change at all. Money 6.5.0 makes Money exact and deterministic at its edges: amounts that need more than one rounding, very wide amounts, negative amounts that are split, and input that is not a money. In ordinary use, adding, subtracting, multiplying, dividing, comparing, converting and formatting give the same results as Money 6.4.0.
 
-Money 6.6.0 corrects the billing days and credits of `Money.Subscription`. If you bill with it, read [Subscriptions](#subscriptions) before you upgrade.
+Money 6.6.0 corrects the billing days and credits of `Money.Subscription`. If you bill with it, read [Subscriptions](#subscriptions) before you upgrade. If you define your own currencies with a rounding increment, read [Custom currencies are checked](#custom-currencies-are-checked).
 
 This guide says what to expect, where a result is different, and how to check your own code.
 
@@ -314,6 +314,18 @@ iex> Money.to_currency(Money.new(:USD, 100), :EUR, %{USD: 1, EUR: 0})
 {:error, {Money.ExchangeRateError, "The exchange rate for :EUR must be a positive finite number. Found 0"}}
 ```
 
+### Custom currencies are checked
+
+Money 6.6.0 checks the digits and rounding increments of a currency when it is defined. An increment is an integer that counts units of the last digit, so a currency with 2 digits that rounds to the nearest 0.05 has `round_nearest: 5`. The documentation used to give `0.05`, which was accepted and then made `Money.round/2` return an error:
+
+```elixir
+iex> {:error, exception} = Money.Currency.new(:XAE, name: "XAE currency", round_nearest: 0.05)
+iex> Exception.message(exception)
+"Invalid :round_nearest for the currency :XAE. It must be a non-negative integer in units of the last digit, such as 5 to round to 0.05 with 2 digits. Found 0.05"
+```
+
+**Check your `:custom_currencies` configuration.** A currency with an invalid increment or digits is no longer registered when the application starts, so using it returns `Money.UnknownCurrencyError`. A warning in the log names the currency and the option. `:round_nearest`, `:cash_round_nearest`, `:digits` and `:cash_digits` are checked.
+
 ## Very wide amounts and the `Decimal` context
 
 Arithmetic no longer depends on the process's `Decimal.Context`. Money 6.4.0 rounded each result to the context's precision, so an application that lowered the precision lost digits without an error:
@@ -352,6 +364,8 @@ Most applications need no change. These searches find the code that may:
 * **`==` or a pattern match on a computed `%Money{}`** — compare with `Money.equal?/2`, or round first.
 
 * **`current_interval_start_date(` and `next_interval_starts(`** — plans that started on the 29th, 30th or 31st have different dates, so check that no interval is billed twice.
+
+* **`round_nearest`** — an increment must be an integer in units of the last digit, or the currency is not registered.
 
 * **`change_plan(`** — credits and the next billing date can differ, `credit_period_ends` can be `nil`, and bad arguments return an error.
 

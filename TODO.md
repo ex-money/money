@@ -4,8 +4,6 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Open
 
-* [ ] **Validate `:round_nearest` in `Money.Currency.new/2`** — the doc gives "such as 0.05", which raises; the option is not checked when the currency is defined.
-
 * [ ] **Review PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback. Two retriever crashes (a callback returning the wrong shape, a `DateTime` near year 9999), a breaking change for date-only services and no CHANGELOG entry remain.
 
 * [ ] **Accept `Decimal` portions in `Money.spread/3`** — portions may be integers, floats or monies; a list of decimals returns an error, as it raised in 6.4.0.
@@ -21,6 +19,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 * [ ] **Prove `Money.Financial`** — it computes with floats and `:math.pow/2`, which Lynx treats as opaque. Revive if it moves to decimal arithmetic.
 
 ## Done
+
+* [x] **Validate `:round_nearest` in `Money.Currency.new/2`** — it, `:cash_round_nearest`, `:digits` and `:cash_digits` are checked when the currency is defined, and the documentation says what an increment counts. 2026-12-22, for v6.6.0.
 
 * [x] **Refuse an effective date outside the current interval** — `Money.Subscription.change_plan/3` returns a `DateError`; the day the next interval starts is accepted, as `:next_period`. 2026-12-22, for v6.6.0.
 

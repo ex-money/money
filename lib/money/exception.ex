@@ -57,7 +57,7 @@ defmodule Money.InvalidCurrencyError do
   @moduledoc """
   Returned when a currency definition cannot be used: its digits or rounding
   increment are invalid, it is not a currency, or `Money.Currency.new/2` was
-  given no `:name`.
+  given no `:name` or an option that is not valid.
 
   """
 

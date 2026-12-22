@@ -44,6 +44,9 @@ defmodule Money.Currency do
   # will never conflict with an ISO-assigned code.
   @valid_private_currency_code ~r/^X[A-Z]{2}$/
 
+  # The most digits `Money.round/2` can round to.
+  @maximum_digits 6143
+
   # ── Custom currency creation ──────────────────────────────────
 
   @doc """
@@ -68,20 +71,27 @@ defmodule Money.Currency do
 
   * `:name` is the display name of the currency. Required.
 
-  * `:digits` is the decimal precision. The default is `2`.
+  * `:digits` is the number of decimal digits, an integer from `0` to
+    `6143`. The default is `2`.
 
   * `:symbol` is the currency symbol (e.g. `"₿"`, `"Ξ"`).
     Defaults to the uppercase currency code string.
 
   * `:narrow_symbol` is an alternative narrow symbol. Optional.
 
-  * `:round_nearest` is the rounding precision such as `0.05`. Optional.
+  * `:round_nearest` is the increment that amounts are rounded to, a
+    non-negative integer in units of the last of `:digits`. A currency
+    with 2 digits and `round_nearest: 5` rounds to the nearest `0.05`.
+    The default, like `0`, is to round to the last digit.
 
   * `:alt_code` is an alternative currency code for application use. Optional.
 
-  * `:cash_digits` is the precision when used as cash. Defaults to `:digits`.
+  * `:cash_digits` is the number of decimal digits when used as cash, an
+    integer from `0` to `6143`. Defaults to `:digits`.
 
-  * `:cash_round_nearest` is the cash rounding precision. Optional.
+  * `:cash_round_nearest` is the increment that cash amounts are rounded
+    to, a non-negative integer in units of the last of `:cash_digits`.
+    Defaults to `:round_nearest`.
 
   * `:tender` is a boolean indicating whether the currency is
     legal tender. The default is `false`.
@@ -94,7 +104,8 @@ defmodule Money.Currency do
 
   * `{:ok, Localize.Currency.t()}` on success.
 
-  * `{:error, exception}` if the code is invalid or already defined.
+  * `{:error, exception}` if the code is invalid or already defined, if
+    there is no `:name`, or if the digits or an increment are not valid.
 
   ### Examples
 
@@ -118,6 +129,10 @@ defmodule Money.Currency do
         from: nil,
         to: nil
       }}
+
+      iex> {:error, exception} = Money.Currency.new(:XAE, name: "XAE currency", round_nearest: 0.05)
+      iex> Exception.message(exception)
+      "Invalid :round_nearest for the currency :XAE. It must be a non-negative integer in units of the last digit, such as 5 to round to 0.05 with 2 digits. Found 0.05"
 
   """
   @spec new(atom() | String.t(), Keyword.t()) ::
@@ -428,8 +443,49 @@ defmodule Money.Currency do
         {:error, Money.InvalidCurrencyError.exception("Options must include at least a :name key.")}
 
       name ->
-        {:ok, currency_options(code, name, options)}
+        with :ok <- check_digits(code, :digits, options[:digits]),
+             :ok <- check_digits(code, :cash_digits, options[:cash_digits]),
+             :ok <- check_increment(code, :round_nearest, options[:round_nearest]),
+             :ok <- check_increment(code, :cash_round_nearest, options[:cash_round_nearest]) do
+          {:ok, currency_options(code, name, options)}
+        end
     end
+  end
+
+  defp check_digits(_code, _option, nil) do
+    :ok
+  end
+
+  defp check_digits(_code, _option, digits) when digits in 0..@maximum_digits//1 do
+    :ok
+  end
+
+  defp check_digits(code, option, digits) do
+    option_error(code, option, "an integer from 0 to #{@maximum_digits}", digits)
+  end
+
+  defp check_increment(_code, _option, nil) do
+    :ok
+  end
+
+  defp check_increment(_code, _option, increment) when is_integer(increment) and increment >= 0 do
+    :ok
+  end
+
+  defp check_increment(code, option, increment) do
+    expected =
+      "a non-negative integer in units of the last digit, " <>
+        "such as 5 to round to 0.05 with 2 digits"
+
+    option_error(code, option, expected, increment)
+  end
+
+  defp option_error(code, option, expected, found) do
+    {:error,
+     Money.InvalidCurrencyError.exception(
+       "Invalid #{inspect(option)} for the currency #{inspect(code)}. " <>
+         "It must be #{expected}. Found #{inspect(found)}"
+     )}
   end
 
   # Applies the default for each optional currency field. The defaults are

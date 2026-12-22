@@ -32,6 +32,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * `Money.Subscription.Plan.new/3` refuses an `interval_count` of zero or less, for which `Money.Subscription.current_interval_start_date/2` never returned. The functions of `Money.Subscription` that change or start a plan return a `Money.Subscription.PlanError` for a map with such a count.
 
+* `Money.Currency.new/2` refuses a `:round_nearest`, `:cash_round_nearest`, `:digits` or `:cash_digits` that `Money.round/2` cannot use, such as `round_nearest: 0.05`. An increment counts units of the last digit, so it is `5` for 0.05 with 2 digits; the documentation gave `0.05`.
+
 * `Money.ExchangeRates.Retriever.reconfigure/2` cancels the scheduled retrieval of the latest rates. A retriever reconfigured to `retrieve_every: :never` no longer crashes when the old timer fires, and one given a new interval no longer retrieves on both. Thanks to @etareduction for #214.
 
 ### Enhancements
