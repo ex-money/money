@@ -38,6 +38,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 ### Enhancements
 
+* `Money.to_range_string/3` and `Money.to_range_string!/3` format a range of money with the currency written once, as in "$20.00–40.00" and "20,00–40,00 €". Options are those of `Money.to_string/2` except `:wrapper`, and `:approximate`.
+
 * `Money.spread/3` accepts `t:Decimal.t/0` portions, alone or mixed with integers and floats, and keeps all their digits. An improper list of portions returns an error, where it raised.
 
 * Without the optional `:digital_token` package, `Money.parse/2`, and `Money.new/3` with a string currency, no longer search the code path for it on every call in `mix` and `iex`. Thanks to @alan for #215.

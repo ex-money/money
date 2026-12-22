@@ -577,6 +577,16 @@ iex> Money.to_string Money.new("EUR", "234.467"), locale: "fr"
 
 **Note that the output is influenced by the locale in effect.** By default the locale used is that returned by `Localize.get_locale/0`. Its default value is `:en`. Additional locales can be configured via the `localize` application configuration. The formatting options are defined in `Localize.Number.to_string/2`.
 
+A range of money, such as a price range, is formatted by [`Money.to_range_string/3`](https://hexdocs.pm/ex_money/Money.html#to_range_string/3) with the currency written once, where the locale puts it.
+
+```elixir
+iex> Money.to_range_string Money.new(:USD, 20), Money.new(:USD, 40)
+{:ok, "$20.00–40.00"}
+
+iex> Money.to_range_string Money.new(:EUR, 20), Money.new(:EUR, 40), locale: "de"
+{:ok, "20,00–40,00\u00A0€"}
+```
+
 ### Arithmetic Functions
 
 Some basic math functions are available to operate on `Money` structs.

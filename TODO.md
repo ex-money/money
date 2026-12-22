@@ -6,8 +6,6 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 * [ ] **Review PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback. Two retriever crashes (a callback returning the wrong shape, a `DateTime` near year 9999), a breaking change for date-only services and no CHANGELOG entry remain.
 
-* [ ] **Format money ranges** — `Money.to_range_string/3`. Design in [plans/money_range.md](plans/money_range.md).
-
 * [ ] **Money form input** — a localizable number and money input with a Phoenix LiveView component. Design in [plans/money_input.md](plans/money_input.md).
 
 * [ ] **Tax labels and display helpers** — snapshot tax rates and their display. Design in [plans/money_tax.md](plans/money_tax.md).
@@ -17,6 +15,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 * [ ] **Prove `Money.Financial`** — it computes with floats and `:math.pow/2`, which Lynx treats as opaque. Revive if it moves to decimal arithmetic.
 
 ## Done
+
+* [x] **Format money ranges** — `Money.to_range_string/3`, with the currency written once where the locale puts it. Design in [plans/money_range.md](plans/money_range.md). 2026-12-22, for v6.6.0.
 
 * [x] **Accept `Decimal` portions in `Money.spread/3`** — alone or mixed with integers and floats. 2026-12-22, for v6.6.0.
 

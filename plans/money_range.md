@@ -1,8 +1,20 @@
 # `Money.to_range_string/3` — formatting money ranges
 
-**Status:** planning, 2026-05-15
+**Status:** implemented (v6.6.0), 2026-12-22
 
-**Owner:** Money maintainers
+The function differs from the design below in these ways, and its documentation is the reference:
+
+* **Where the currency is kept** — the design always dropped it from the second amount, which gives "20,00 €–40,00" in French. It is dropped from the second amount when it is written before the number, and from the first when it is written after.
+
+* **Signs** — both amounts keep the currency when either has a sign, as in "-$20.00–$40.00".
+
+* **Same formatted amounts** — amounts that round to the same text are formatted once, as approximate, and not only equal ones.
+
+* **`:approximate`** — the whole range is wrapped, "~$20.00–40.00", as `Localize.Number.to_range_string/3` now does.
+
+* **Errors** — different currencies return an `ArgumentError`, as `Money.add/2` does. There is no `Money.IncompatibleCurrencyError`. NaN and the `:wrapper` option also return errors.
+
+* **Implementation** — the currency is found with `Localize.Number.to_parts/2`, not by formatting with `currency_symbol: :none`.
 
 ## Goal
 

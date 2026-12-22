@@ -1225,6 +1225,332 @@ defmodule Money do
   end
 
   @doc """
+  Returns a formatted string representation of a range of money, such as a
+  price range, in which the two amounts share the currency symbol.
+
+  The amounts are joined by the range pattern CLDR defines for the locale.
+  The symbol is kept where the locale writes it, before the first amount
+  ("$20.00–40.00") or after the second ("20,00–40,00 €").
+
+  ### Arguments
+
+  * `money_start` is any valid `t:Money.t/0` type returned
+    by `Money.new/2`.
+
+  * `money_end` is any valid `t:Money.t/0` type of the same currency as
+    `money_start`. The two are formatted in the order given.
+
+  * `options` is a keyword list of options.
+
+  ### Options
+
+  * `:approximate` is a boolean which, if `true`, formats the range with the
+    locale's pattern for an approximate number ("~$20.00–40.00"). The default
+    is `false`.
+
+  * `:no_fraction_if_integer` is a boolean which, if `true`, will set
+    `:fractional_digits` to `0` if both amounts are integer values.
+
+  * Any other options are those of `Money.to_string/2`, except `:wrapper`,
+    which returns an error, and formats that spell out a number, such as
+    `:spellout`. The options, and any format options of `money_start`, apply
+    to both amounts.
+
+  ### Returns
+
+  * `{:ok, string}` or
+
+  * `{:error, reason}`.
+
+  ### Notes
+
+  * Two amounts that are formatted the same way, because they are equal or
+    because they round to the same amount, are formatted once with the
+    locale's pattern for an approximate number ("~$20.00").
+
+  * Both amounts keep the symbol when either is negative or is formatted with
+    a sign ("-$20.00–$40.00"), since a shared symbol would leave it unclear
+    whether the sign applies to one amount or to both.
+
+  ### Examples
+
+      iex> Money.to_range_string(Money.new(:USD, 20), Money.new(:USD, 40))
+      {:ok, "$20.00–40.00"}
+
+      iex> Money.to_range_string(Money.new(:USD, 20), Money.new(:USD, 40), no_fraction_if_integer: true)
+      {:ok, "$20–40"}
+
+      iex> Money.to_range_string(Money.new(:EUR, 20), Money.new(:EUR, 40), locale: "de")
+      {:ok, "20,00–40,00\u00A0€"}
+
+      iex> Money.to_range_string(Money.new(:USD, 20), Money.new(:USD, 40), format: :long)
+      {:ok, "20.00–40.00 US dollars"}
+
+      iex> Money.to_range_string(Money.new(:USD, 20), Money.new(:USD, 20))
+      {:ok, "~$20.00"}
+
+      iex> Money.to_range_string(Money.new(:USD, 20), Money.new(:EUR, 40))
+      {:error,
+       {ArgumentError,
+        "Cannot format a range of monies with different currencies. Received :USD and :EUR."}}
+
+  """
+  @spec to_range_string(Money.t(), Money.t(), Keyword.t()) ::
+          {:ok, String.t()} | {:error, {module(), String.t()}} | {:error, Exception.t()}
+
+  def to_range_string(money_start, money_end, options \\ [])
+
+  def to_range_string(%Money{currency: code_a}, %Money{currency: code_b}, _options)
+      when code_a != code_b do
+    {:error,
+     {ArgumentError,
+      "Cannot format a range of monies with different currencies. " <>
+        "Received #{inspect(code_a)} and #{inspect(code_b)}."}}
+  end
+
+  def to_range_string(%Money{} = money_start, %Money{} = money_end, options) do
+    with :ok <- check_range_amount(money_start),
+         :ok <- check_range_amount(money_end),
+         {:ok, {approximate, options}} <- range_options(money_start, money_end, options),
+         {:ok, patterns} <- range_patterns(options[:locale]),
+         {:ok, start_parts} <- money_parts(money_start, options),
+         {:ok, end_parts} <- money_parts(money_end, options) do
+      {:ok, format_range(start_parts, end_parts, approximate, patterns)}
+    end
+  end
+
+  def to_range_string(%Money{}, money_end, _options) do
+    {:error, invalid_error(:not_money, "format", money_end)}
+  end
+
+  def to_range_string(money_start, _money_end, _options) do
+    {:error, invalid_error(:not_money, "format", money_start)}
+  end
+
+  # NaN is formatted without its currency, which a range would then lose.
+  defp check_range_amount(%Money{amount: %Decimal{coef: coef}})
+       when is_integer(coef) or coef == :inf do
+    :ok
+  end
+
+  defp check_range_amount(%Money{amount: amount}) do
+    {:error, invalid_amount_error(amount)}
+  end
+
+  defp range_options(money_start, money_end, options) do
+    with {:ok, options} <- merge_range_options(money_start, options),
+         {:ok, locale} <- validate_locale_option(options) do
+      {approximate, options} =
+        options
+        |> Keyword.put(:locale, locale || Localize.get_locale())
+        |> maybe_no_fractional_digits(money_start, money_end)
+        |> translate_format_option()
+        |> Keyword.pop(:approximate, false)
+
+      {:ok, {approximate, options}}
+    end
+  end
+
+  defp merge_range_options(%Money{currency: currency, format_options: format_options}, options) do
+    case Enum.reject([options, format_options], &Keyword.keyword?/1) do
+      [] ->
+        [currency: currency_for_format(currency)]
+        |> Keyword.merge(format_options)
+        |> Keyword.merge(options)
+        |> check_range_options()
+
+      [invalid | _rest] ->
+        {:error, invalid_options_error(invalid)}
+    end
+  end
+
+  # `Localize.Number.to_parts/2` ignores a `:wrapper`.
+  defp check_range_options(options) do
+    cond do
+      not is_boolean(Keyword.get(options, :approximate, false)) ->
+        {:error,
+         {ArgumentError,
+          "The :approximate option must be a boolean. Found #{inspect(options[:approximate])}"}}
+
+      not is_nil(options[:wrapper]) ->
+        {:error, {ArgumentError, "The :wrapper option is not supported when formatting a range"}}
+
+      true ->
+        {:ok, options}
+    end
+  end
+
+  defp maybe_no_fractional_digits(options, money_start, money_end) do
+    if integer?(money_start) and integer?(money_end) do
+      maybe_no_fractional_digits(options, money_start)
+    else
+      options
+    end
+  end
+
+  defp range_patterns(locale) do
+    with {:ok, number_system} <- Localize.Number.System.number_system_from_locale(locale) do
+      Localize.Number.Format.misc_patterns_for(locale, number_system)
+    end
+  end
+
+  # The formatted money as typed parts, so that the currency can be told from
+  # the number. A digital token is formatted as `to_string/2` does.
+  defp money_parts(%Money{currency: {:token, _token_id}} = money, options) do
+    to_string(money, options)
+  end
+
+  defp money_parts(%Money{currency: token_id, amount: amount}, _options)
+       when is_digital_token(token_id) do
+    {:ok,
+     [
+       %{type: sign_type(amount), value: ""},
+       %{type: :currency, value: digital_token_symbol(token_id)},
+       %{type: :integer, value: Decimal.to_string(amount, :normal)}
+     ]}
+  end
+
+  # A negative amount has no minus sign in an accounting format, so it is
+  # marked by an empty one.
+  defp money_parts(%Money{amount: amount}, options) do
+    with {:ok, parts} <- Localize.Number.to_parts(amount, options) do
+      {:ok, [%{type: sign_type(amount), value: ""} | parts]}
+    end
+  end
+
+  defp sign_type(%Decimal{sign: -1}) do
+    :minus_sign
+  end
+
+  defp sign_type(_amount) do
+    :literal
+  end
+
+  defp format_range(start_parts, end_parts, approximate, patterns) do
+    formatted_start = parts_to_string(start_parts)
+
+    if formatted_start == parts_to_string(end_parts) do
+      substitute([formatted_start], patterns.approximately)
+    else
+      {start_parts, end_parts} = share_currency(start_parts, end_parts)
+      range = [parts_to_string(start_parts), parts_to_string(end_parts)]
+      formatted_range = substitute(range, patterns.range)
+
+      if approximate do
+        substitute([formatted_range], patterns.approximately)
+      else
+        formatted_range
+      end
+    end
+  end
+
+  defp substitute(strings, pattern) do
+    strings
+    |> Localize.Substitution.substitute(pattern)
+    |> IO.iodata_to_binary()
+  end
+
+  defp parts_to_string(parts) do
+    Enum.map_join(parts, & &1.value)
+  end
+
+  # A currency before the numbers is kept on the first only, and one after
+  # them on the second only.
+  defp share_currency(start_parts, end_parts) do
+    if Enum.any?(start_parts ++ end_parts, &(&1.type in [:minus_sign, :plus_sign])) do
+      {start_parts, end_parts}
+    else
+      {drop_trailing_currency(start_parts), drop_leading_currency(end_parts)}
+    end
+  end
+
+  defp drop_leading_currency(parts) do
+    drop_currency(parts, &String.trim_leading/1)
+  end
+
+  defp drop_trailing_currency(parts) do
+    parts
+    |> Enum.reverse()
+    |> drop_currency(&String.trim_trailing/1)
+    |> Enum.reverse()
+  end
+
+  # With other text beside the currency, as in "20 (USD)", the currency stays.
+  defp drop_currency(parts, trim) do
+    {affix, number} = Enum.split_while(parts, &(&1.type in [:currency, :literal]))
+    literals = Enum.reject(affix, &(&1.type == :currency))
+
+    if literals != affix and Enum.all?(literals, &spacing?(&1.value)) do
+      Enum.map(literals, &drop_spaces/1) ++ trim_compact(number, trim)
+    else
+      parts
+    end
+  end
+
+  # The space between the currency and the number goes with the currency, and
+  # marks of the text's direction stay, since they place the number.
+  defp drop_spaces(%{value: value} = part) do
+    %{part | value: String.replace(value, ~r/\s/u, "")}
+  end
+
+  # The space beside a compact number's unit, as in "2 Mio. €", is part of
+  # the unit rather than a literal.
+  defp trim_compact([%{type: :compact, value: value} = part | rest], trim) do
+    [%{part | value: trim.(value)} | rest]
+  end
+
+  defp trim_compact(parts, _trim) do
+    parts
+  end
+
+  # Only spaces and the marks U+200E, U+200F and U+061C.
+  defp spacing?(string) do
+    string =~ ~r/^[\s\x{200E}\x{200F}\x{061C}]*$/u
+  end
+
+  @doc """
+  Returns a formatted string representation of a range of money or raises if
+  there is an error.
+
+  ### Arguments
+
+  * `money_start` is any valid `t:Money.t/0` type returned
+    by `Money.new/2`.
+
+  * `money_end` is any valid `t:Money.t/0` type of the same currency as
+    `money_start`.
+
+  * `options` is a keyword list of options.
+
+  ### Options
+
+  See `Money.to_range_string/3`.
+
+  ### Returns
+
+  * a formatted string, or
+
+  * raises an exception if the range cannot be formatted.
+
+  ### Examples
+
+      iex> Money.to_range_string!(Money.new(:USD, 20), Money.new(:USD, 40))
+      "$20.00–40.00"
+
+      iex> Money.to_range_string!(Money.new(:USD, 20), Money.new(:USD, 40), approximate: true)
+      "~$20.00–40.00"
+
+  """
+  @spec to_range_string!(Money.t(), Money.t(), Keyword.t()) :: String.t() | no_return()
+  def to_range_string!(money_start, money_end, options \\ []) do
+    case to_range_string(money_start, money_end, options) do
+      {:ok, string} -> string
+      {:error, %{__exception__: true} = exception} -> raise exception
+      {:error, {exception, reason}} -> raise exception, reason
+    end
+  end
+
+  @doc """
   Returns the amount part of a `Money` type as a `Decimal`.
 
   ### Arguments
