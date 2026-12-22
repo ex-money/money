@@ -1075,7 +1075,7 @@ defmodule Money do
   end
 
   def to_string(%Money{currency: {:token, _token_id}}, options) when is_list(options) do
-    {:error, {Money.FormatError, "Formatting of digital tokens is not currently supported"}}
+    {:error, token_format_error()}
   end
 
   def to_string(%Money{currency: token_id} = money, options)
@@ -1396,8 +1396,8 @@ defmodule Money do
 
   # The formatted money as typed parts, so that the currency can be told from
   # the number. A digital token is formatted as `to_string/2` does.
-  defp money_parts(%Money{currency: {:token, _token_id}} = money, options) do
-    to_string(money, options)
+  defp money_parts(%Money{currency: {:token, _token_id}}, _options) do
+    {:error, token_format_error()}
   end
 
   defp money_parts(%Money{currency: token_id, amount: amount}, _options)
@@ -1416,6 +1416,10 @@ defmodule Money do
     with {:ok, parts} <- Localize.Number.to_parts(amount, options) do
       {:ok, [%{type: sign_type(amount), value: ""} | parts]}
     end
+  end
+
+  defp token_format_error do
+    {Money.FormatError, "Formatting of digital tokens is not currently supported"}
   end
 
   defp sign_type(%Decimal{sign: -1}) do

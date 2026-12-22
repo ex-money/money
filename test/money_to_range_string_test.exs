@@ -176,6 +176,14 @@ defmodule Money.ToRangeStringTest do
       end
     end
 
+    test "for a currency that is a token tuple, as to_string/2 does" do
+      first = %Money{currency: {:token, "BTC"}, amount: Decimal.new(1)}
+      last = %Money{first | amount: Decimal.new(2)}
+
+      assert {:error, {Money.FormatError, _message}} = Money.to_range_string(first, last)
+      assert Money.to_range_string(first, last) == Money.to_string(first)
+    end
+
     test "for invalid options" do
       for options <- [nil, :bad, "", %{}, [:bad], [1 | 2]] do
         assert {:error, {ArgumentError, "Invalid options. Found " <> _}} =
