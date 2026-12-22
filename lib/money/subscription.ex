@@ -106,6 +106,8 @@ defmodule Money.Subscription do
 
   """
 
+  import Money, only: [is_digital_token: 1]
+
   alias Money.Subscription
   alias Money.Subscription.{Change, Plan}
 
@@ -587,9 +589,10 @@ defmodule Money.Subscription do
     case the first period of the new plan is extended by the `interval` amount of the new
     plan that the credit on the old plan will fund.
 
-  * `:round` determines whether when prorating the `:period` it is truncated or rounded up
-    to the next nearest full `interval_count`. Valid values are `:down`, `:half_up`,
-    `:half_even`, `:ceiling`, `:floor`, `:half_down`, `:up`.  The default is `:up`.
+  * `:round` is the rounding mode for the credit amount and, when prorating the `:period`,
+    for the number of days it funds. Each is rounded once, from its exact value. Valid values
+    are `:down`, `:half_up`, `:half_even`, `:ceiling`, `:floor`, `:half_down`, `:up`.  The
+    default is `:up`.
 
   * `:first_interval_started` determines the anchor day for monthly billing.  For
     example if a monthly plan starts on January 31st then the next period will start
@@ -611,7 +614,8 @@ defmodule Money.Subscription do
   * `:next_interval_starts` is the start date of the next interval after the `
     first interval `including any `credit_days_applied`
 
-  * `:credit_amount` is the amount of unconsumed credit of the current plan
+  * `:credit_amount` is the amount of unconsumed credit of the current plan: its price
+    multiplied by the days remaining and divided by the days in the current interval
 
   * `:credit_amount_applied` is the amount of credit applied to the new plan. If
     the `:prorate` option is `:price` (the default) then `:first_billing_amount`
@@ -624,6 +628,7 @@ defmodule Money.Subscription do
     interval by adding days to the `:first_interval_starts` date.
 
   * `:credit_period_ends` is the date on which any applied credit is consumed or `nil`
+    if no days of credit are applied
 
   * `:carry_forward` is any amount of credit carried forward to a subsequent period.
     If non-zero, this amount is a negative `Money.t`. It is non-zero when the credit
@@ -632,9 +637,12 @@ defmodule Money.Subscription do
 
   ### Returns
 
-  * `{:ok, updated_subscription}` or
+  * `{:ok, change}` when given a plan, or
 
-  * `{:error, {exception, message}}`
+  * `{:ok, updated_subscription}` when given a subscription, or
+
+  * `{:error, {exception, message}}`. This includes a credit prorated as a `:period` of a
+    new plan with a price of zero, since no number of free days uses it up.
 
   ### Examples
 
@@ -800,48 +808,69 @@ defmodule Money.Subscription do
   end
 
   defp change_plan(current_plan, new_plan, effective_date, options) do
-    # `plan_credit/3` and `prorate/5` round money amounts; rounding returns an
-    # error tuple when the plan's currency cannot be resolved (for example a
-    # runtime-registered custom currency that is no longer in the store).
-    # Propagate the error rather than crashing in the arithmetic below.
-    with %Money{} = credit <- plan_credit(current_plan, effective_date, options),
-         %Change{} = change <- prorate(new_plan, credit, effective_date, options[:prorate], options) do
-      {:ok, change}
+    # Rounding the credit returns an error tuple when the plan's currency
+    # cannot be resolved (for example a runtime-registered custom currency
+    # that is no longer in the store), and prorating one when the credit
+    # cannot be applied. Either is returned as it is.
+    current = current_interval(current_plan, effective_date, options)
+
+    with {:ok, credit} <- plan_credit(current, options) do
+      prorate(new_plan, current, credit, effective_date, options[:prorate], options)
     end
+  end
+
+  # The price of the current plan's interval, the days it has and the days
+  # left in it. The days are those of the interval that started at
+  # `:current_interval_started`, which is what the price paid for.
+  defp current_interval(%{price: price} = plan, effective_date, options) do
+    started = options[:current_interval_started]
+
+    %{
+      price: price,
+      days: plan_days(plan, started, options),
+      days_remaining: days_remaining(plan, started, effective_date, options)
+    }
   end
 
   # Reduce the price of the first interval of the new plan by the
   # credit amount on the current plan
-  defp prorate(plan, credit_amount, effective_date, :price, options) do
-    rounded_price =
-      Map.get(plan, :price)
-      |> Money.sub!(credit_amount)
-      |> Money.round(rounding_mode: options[:round])
-
-    with %Money{} = prorate_price <- rounded_price do
-      build_price_prorate(plan, prorate_price, credit_amount, effective_date, options)
+  defp prorate(plan, _current, credit_amount, effective_date, :price, options) do
+    with {:ok, price} <- Money.sub(Map.get(plan, :price), credit_amount),
+         %Money{} = prorate_price <- Money.round(price, rounding_mode: options[:round]) do
+      {:ok, build_price_prorate(plan, prorate_price, credit_amount, effective_date, options)}
     end
   end
 
-  # Extend the first interval of the new plan by the amount of credit
-  # on the current plan
-  defp prorate(plan, credit_amount, effective_date, :period, options) do
-    {next_interval_starts, days_credit} =
-      extend_period(plan, credit_amount, effective_date, options)
+  # Extend the first interval of the new plan by the days that the credit
+  # on the current plan will fund
+  defp prorate(plan, current, credit_amount, effective_date, :period, options) do
+    with {:ok, days_credit} <- credit_days(plan, current, effective_date, options) do
+      next_interval_starts =
+        plan
+        |> next_interval_starts(effective_date, options)
+        |> Date.add(days_credit)
 
-    first_billing_amount = Map.get(plan, :price)
-    credit_period_ends = Date.add(effective_date, days_credit - 1)
+      {:ok,
+       %Change{
+         first_interval_starts: effective_date,
+         first_billing_amount: Map.get(plan, :price),
+         next_interval_starts: next_interval_starts,
+         credit_amount: credit_amount,
+         credit_amount_applied: zero(plan),
+         credit_days_applied: days_credit,
+         credit_period_ends: credit_period_ends(effective_date, days_credit),
+         carry_forward: zero(plan)
+       }}
+    end
+  end
 
-    %Change{
-      first_interval_starts: effective_date,
-      first_billing_amount: first_billing_amount,
-      next_interval_starts: next_interval_starts,
-      credit_amount: credit_amount,
-      credit_amount_applied: zero(plan),
-      credit_days_applied: days_credit,
-      credit_period_ends: credit_period_ends,
-      carry_forward: zero(plan)
-    }
+  # No days of credit, so there is no period for them to end.
+  defp credit_period_ends(_effective_date, 0) do
+    nil
+  end
+
+  defp credit_period_ends(effective_date, days_credit) do
+    Date.add(effective_date, days_credit - 1)
   end
 
   defp build_price_prorate(plan, prorate_price, credit_amount, effective_date, options) do
@@ -866,40 +895,71 @@ defmodule Money.Subscription do
     }
   end
 
-  defp plan_credit(%{price: price} = plan, effective_date, options) do
-    plan_days = plan_days(plan, effective_date, options)
-    price_per_day = Decimal.div(price.amount, Decimal.new(plan_days))
-
-    days_remaining =
-      days_remaining(plan, options[:current_interval_started], effective_date, options)
-
-    credit_amount = Decimal.mult(price_per_day, Decimal.new(days_remaining))
-
-    # `Money.new/2` returns an error tuple when the plan's currency cannot be
-    # resolved; propagate it rather than piping it into `Money.round/2`.
-    with %Money{} = credit <- Money.new(credit_amount, price.currency) do
-      Money.round(credit, rounding_mode: options[:round])
+  # The value of the days left in the current interval, rounded once from
+  # its exact value. A digital token has no rounding, so its credit is a
+  # quotient of 34 digits.
+  defp plan_credit(%{price: %Money{currency: token} = price} = current, _options)
+       when is_digital_token(token) do
+    with {:ok, value} <- Money.mult(price, current.days_remaining) do
+      Money.div(value, current.days)
     end
   end
 
-  # Extend the interval by the amount that
-  # credit will fund on the new plan in days.
-  defp extend_period(plan, credit, effective_date, options) do
-    price = Map.get(plan, :price)
-    plan_days = plan_days(plan, effective_date, options)
-    price_per_day = Decimal.div(price.amount, Decimal.new(plan_days))
+  defp plan_credit(%{price: %Money{currency: code} = price} = current, options) do
+    with {:ok, terms} <- rounding_terms(price, rounding_mode: options[:round]),
+         {:ok, amount} <- credit_amount(current, terms) do
+      {:ok, %Money{currency: code, amount: amount}}
+    end
+  end
 
-    credit_days_applied =
-      credit.amount
-      |> Decimal.div(price_per_day)
-      |> Decimal.round(0, options[:round])
-      |> Decimal.to_integer()
+  # Rounding the price checks the currency, the amount and the rounding
+  # mode, with the messages of `Money.round/2`.
+  defp rounding_terms(price, options) do
+    with %Money{currency: code} <- Money.round(price, options),
+         {:ok, currency} <- Money.Currency.currency_for_code(code) do
+      Money.Rounding.rounding_terms(currency, options)
+    end
+  end
 
-    next_interval_starts =
-      next_interval_starts(plan, effective_date, options)
-      |> Date.add(credit_days_applied)
+  defp credit_amount(%{price: price} = current, {digits, increment, rounding_mode}) do
+    price.amount
+    |> Money.Proration.credit(
+      current.days_remaining,
+      current.days,
+      digits,
+      increment,
+      rounding_mode
+    )
+    |> proration_result(price)
+  end
 
-    {next_interval_starts, credit_days_applied}
+  # The days of the new plan that the days left in the current interval
+  # pay for, from their exact value rather than the rounded credit.
+  defp credit_days(%{price: new_price} = plan, %{price: price} = current, effective_date, options) do
+    price.amount
+    |> Money.Proration.credit_days(
+      current.days_remaining,
+      current.days,
+      new_price.amount,
+      plan_days(plan, effective_date, options),
+      options[:round]
+    )
+    |> proration_result(price)
+  end
+
+  defp proration_result({:ok, result}, _price) do
+    {:ok, result}
+  end
+
+  defp proration_result({:error, :zero_price}, _price) do
+    {:error,
+     {Money.Subscription.PlanError,
+      "Cannot apply a credit as days of a plan with a price of zero. Use `prorate: :price`"}}
+  end
+
+  defp proration_result({:error, _reason}, price) do
+    {:error,
+     {Money.Subscription.PlanError, "Cannot prorate a plan with the price #{inspect(price)}"}}
   end
 
   @doc """

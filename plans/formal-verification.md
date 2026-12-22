@@ -1,6 +1,6 @@
 # Formal verification with Lynx
 
-**Status:** in progress, 2026-12-16
+**Status:** in progress, 2026-12-22
 
 This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.5.0, and every candidate in the table except `Money.Financial` now has laws. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
 
@@ -40,7 +40,7 @@ The currency table is finite and small: 306 codes in CLDR 49, of which five have
 
 `Money.round/2` ranks first because three other core functions call it and because rounding is where money is visibly gained or lost. `split/3` ranks second: its whole contract is conservation, which is what a law states and a sample cannot. The integer conversions are the boundary to card processors, and their laws are short once rounding is pure, so they come third. Arithmetic is mostly Decimal's correctness, and Money's own part, the currency check, is a few lines. `put_fraction/2` needs a rewrite before a law is worth writing. `Money.Financial` works in floats, which a law can only treat as opaque.
 
-Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions and the currency store are out of scope: they read locale data, call services, or run processes.
+Parsing (now in Localize), formatting, exchange rates, retrievers, subscriptions' dates and the currency store are out of scope: they read locale data, call services, or run processes. A subscription's credit is arithmetic, in `Money.Proration` since 6.5.1, and is in scope.
 
 ## Defects found while surveying
 
@@ -190,6 +190,7 @@ The spike set this up on this branch, following Localize:
 
 ## Tasks
 
+* [ ] **Prove Z1 to Z4 for proration** — over `Money.Proration`. Z1: `credit/6` is `price × remaining ÷ days` rounded once to the neighbour the mode chooses; Z2: for a price that is not negative and 0 to `days` days remaining, the credit is not negative and at most the price rounded the same way; Z3: `credit_days/6` with the same price and days gives back the days remaining; Z4: a zero price for the new plan and a non-zero value give `{:error, :zero_price}`, and arguments outside their ranges `{:error, :invalid_arguments}`.
 
 ### Done
 

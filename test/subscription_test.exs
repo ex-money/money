@@ -74,14 +74,16 @@ defmodule MoneySubscriptionTest do
       interval_count: 6
     }
 
+    # The interval from 1 January to 1 April has 90 days, 46 of them left:
+    # 130 * 46 / 90 is 66.44…, which funds 66.8 days at 180 for 181 days.
     assert {:ok,
             %Change{
               carry_forward: Money.zero(:CHF),
-              credit_amount: Money.new(:CHF, "67.20"),
+              credit_amount: Money.new(:CHF, "66.45"),
               credit_amount_applied: Money.zero(:CHF),
-              credit_days_applied: 68,
-              credit_period_ends: ~D[2018-04-22],
-              next_interval_starts: ~D[2018-10-21],
+              credit_days_applied: 67,
+              credit_period_ends: ~D[2018-04-21],
+              next_interval_starts: ~D[2018-10-20],
               first_billing_amount: new.price,
               first_interval_starts: today
             }} ==
@@ -381,6 +383,155 @@ defmodule MoneySubscriptionTest do
         Subscription.change_plan(p1, p2, effective: ~D[2026-01-16])
       end
     end
+  end
+
+  describe "change_plan/3 credit" do
+    test "is rounded once from its exact value" do
+      assert %Change{} =
+               change =
+               change(plan("35", :day, 30), plan("70", :day, 30), ~D[2026-01-01], ~D[2026-01-28])
+
+      assert change.credit_amount == Money.new(:USD, "3.50")
+      assert change.first_billing_amount == Money.new(:USD, "66.50")
+    end
+
+    test "is measured over the days of the interval that was paid for" do
+      # 15 January to 15 February has 31 days; a month from 31 January has 28.
+      change = change(plan("31"), plan("62"), ~D[2026-01-15], ~D[2026-01-31])
+
+      assert change.credit_amount == Money.new(:USD, "15.00")
+      assert change.first_billing_amount == Money.new(:USD, "47.00")
+    end
+
+    test "is one day's price less for each day used, for every month of the year" do
+      for month <- 1..12, day <- [1, 15, 28, 29, 30, 31], day <= days_in_month(month) do
+        started = Date.new!(2026, month, day)
+        days = Subscription.plan_days(plan("1"), started)
+        current = plan(Integer.to_string(days))
+
+        for used <- 0..(days - 1) do
+          change = change(current, plan("1000"), started, Date.add(started, used))
+          assert Money.equal?(change.credit_amount, Money.new(:USD, days - used))
+        end
+      end
+    end
+
+    test "does not follow the caller's Decimal context" do
+      expected = change(plan("35"), plan("70"), ~D[2026-01-01], ~D[2026-01-20])
+
+      Decimal.Context.with(%Decimal.Context{precision: 2}, fn ->
+        assert change(plan("35"), plan("70"), ~D[2026-01-01], ~D[2026-01-20]) == expected
+      end)
+    end
+
+    test "is rounded with the :round option" do
+      for {mode, credit} <- [up: "5.17", down: "5.16", half_even: "5.16", ceiling: "5.17"] do
+        # 10 * 16 / 31 is 5.1612…
+        change =
+          change(plan("10"), plan("20"), ~D[2026-01-01], ~D[2026-01-16], round: mode)
+
+        assert change.credit_amount == Money.new(:USD, credit)
+      end
+    end
+
+    test "is a quotient of 34 digits in a digital token" do
+      token = "X9J9K872S"
+      current = Plan.new!(Money.new(token, "10"), :day, 30)
+      new = Plan.new!(Money.new(token, "20"), :day, 30)
+
+      change = change(current, new, ~D[2026-01-01], ~D[2026-01-30])
+
+      assert change.credit_amount ==
+               Money.new(token, "0.3333333333333333333333333333333333")
+    end
+  end
+
+  describe "change_plan/3 credit days" do
+    test "are the days remaining for a plan of the same price and length" do
+      current = plan("35", :day, 30)
+
+      for used <- 0..29, mode <- [:up, :down, :half_even] do
+        effective = Date.add(~D[2026-01-01], used)
+
+        change =
+          change(current, current, ~D[2026-01-01], effective, prorate: :period, round: mode)
+
+        assert change.credit_days_applied == 30 - used
+        assert change.credit_period_ends == ~D[2026-01-30]
+        assert change.next_interval_starts == ~D[2026-03-02]
+      end
+    end
+
+    test "cannot be applied to a free plan" do
+      assert {:error, {Subscription.PlanError, message}} =
+               Subscription.change_plan(plan("35"), plan("0"),
+                 current_interval_started: ~D[2026-01-01],
+                 effective: ~D[2026-01-28],
+                 prorate: :period
+               )
+
+      assert message =~ "price of zero"
+    end
+
+    test "are none, with no period to end, when there is nothing to apply" do
+      for current <- ["0", "0.01"] do
+        change =
+          change(plan(current), plan("1000"), ~D[2026-01-01], ~D[2026-01-15],
+            prorate: :period,
+            round: :down
+          )
+
+        assert change.credit_days_applied == 0
+        assert change.credit_period_ends == nil
+        assert change.next_interval_starts == ~D[2026-02-15]
+      end
+    end
+  end
+
+  describe "change_plan/3 errors" do
+    test "a plan without days returns an error" do
+      empty = %{interval: :day, interval_count: 0, price: Money.new(:USD, 5)}
+
+      for prorate <- [:price, :period] do
+        options = [
+          current_interval_started: ~D[2026-01-01],
+          effective: ~D[2026-01-01],
+          prorate: prorate
+        ]
+
+        assert {:error, {Subscription.PlanError, _}} =
+                 Subscription.change_plan(empty, plan("10"), options)
+      end
+    end
+
+    test "a price that is not finite and an invalid :round return an error" do
+      options = [current_interval_started: ~D[2026-01-01], effective: ~D[2026-01-10]]
+
+      for amount <- ["NaN", "Infinity"], prorate <- [:price, :period] do
+        price = %Money{currency: :USD, amount: Decimal.new(amount)}
+        broken = %{interval: :month, interval_count: 1, price: price}
+        options = [prorate: prorate] ++ options
+
+        assert {:error, {_, _}} = Subscription.change_plan(broken, plan("10"), options)
+      end
+
+      assert {:error, {ArgumentError, _}} =
+               Subscription.change_plan(plan("1"), plan("2"), [round: :bogus] ++ options)
+    end
+  end
+
+  defp plan(price, interval \\ :month, count \\ 1) do
+    Plan.new!(Money.new(:USD, price), interval, count)
+  end
+
+  defp change(current, new, started, effective, options \\ []) do
+    options = [current_interval_started: started, effective: effective] ++ options
+    {:ok, change} = Subscription.change_plan(current, new, options)
+    change
+  end
+
+  defp days_in_month(month) do
+    Date.days_in_month(Date.new!(2026, month, 1))
   end
 
   describe "next_interval_starts/3 interval variants" do

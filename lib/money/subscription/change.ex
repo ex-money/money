@@ -24,6 +24,7 @@ defmodule Money.Subscription.Change do
     interval by adding days to the `:first_interval_starts` date.
 
   * `:credit_period_ends` is the date on which any applied credit is consumed or `nil`
+    if no days of credit are applied
 
   * `:carry_forward` is any amount of credit carried forward to a subsequent period.
     If non-zero this amount is a negative `Money.t`. It is non-zero when the credit

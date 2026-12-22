@@ -105,7 +105,7 @@ defmodule Money.Mixfile do
       Financial: [Money.Financial],
       "Exchange Rates": ~r/^Money.ExchangeRates.?/,
       Subscriptions: ~r/^Money.Subscription.?/,
-      Internals: [Money.Arithmetic, Money.Rounding],
+      Internals: [Money.Arithmetic, Money.Proration, Money.Rounding],
       Exceptions: [
         Money.CurrencyAlreadyDefinedError,
         Money.CurrencyNotSavedError,

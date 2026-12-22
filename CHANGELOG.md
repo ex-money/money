@@ -6,6 +6,14 @@
 
 This is the changelog for Money v6.5.1, which is not yet released. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
 
+### Bug Fixes
+
+* `Money.Subscription.change_plan/3` measures the credit over the days of the current interval, where it used the length of an interval starting on the change date. So 15 of the 31 days from January 15th left on a USD 31 plan credit 15.00 where they credited 16.61.
+
+* `Money.Subscription.change_plan/3` rounds the credit once and computes the credit days from its exact value through the new `Money.Proration`, whatever the caller's `Decimal.Context`. So 3 of 30 days left at USD 35 credit 3.50 (was 3.51), or 3 days of the same plan (was 4).
+
+* `Money.Subscription.change_plan/3` with `prorate: :period` returns `{:error, {exception, message}}` where it raised for a new plan with a price of zero, as does a current plan of no days. `:credit_period_ends` is `nil` when no days are applied, where it was the day before the change.
+
 ### Enhancements
 
 * Without the optional `:digital_token` package, `Money.parse/2`, and `Money.new/3` with a string currency, no longer search the code path for it on every call in `mix` and `iex`. Thanks to @alan for #215.
