@@ -151,6 +151,8 @@ Write `{s, r} = split(m, n, o)` and `u` as in pick 1.
 
 * **S5, spread** — `spread/3` gives as many shares as portions, each a multiple of `u`, summing exactly to the rounded amount. Since 6.5.0 every kind of portions is read as decimals and spread with integers by `Money.Rounding.spread_decimal/5`, so the law covers them all.
 
+* **S6, spread keeps signs** — each share of `spread/3` is zero or has the sign of its portion (for an amount and a sum of portions of the same sign, and the opposite sign otherwise), so a zero portion has a zero share. This failed for `:half_up` and `:up` before 6.6.0 (issue 216), which S5 did not catch because it says nothing about a share's sign.
+
 ### Cost and code changes
 
 * **The same core** — `Money.Rounding.split(amount, currency, parts, options)` over the pure rounding of pick 1, with `Money.split/3` as the wrapper. S1 to S3 then follow from R2 and R3 and integer arithmetic on the coefficients.
@@ -230,6 +232,8 @@ The spike set this up on this branch, following Localize:
 * [x] **Prove E1 and E2** — `integer_exp_decimal_reconstructs/6` (the integer in units of `10^-d` and the remainder add up to the amount exactly) and `integer_exp_decimal_round_trips/4` (a multiple of the increment, built as `from_integer/3` builds it, comes back unchanged with a zero remainder), with `Money.Arithmetic.sub/2` proven exact for finite operands in range. 2026-12-16, branch `formal-verification`.
 
 * [x] **Fix `to_integer_exp/2` beyond 34 digits** — the integer comes from the rounded amount with integer arithmetic and `Money.normalize/1` strips zeros exactly through `Money.Arithmetic.normalize/1`, so neither loses digits nor follows the caller's context; NaN and non-money return errors. 2026-12-16, branch `formal-verification`.
+
+* [x] **Prove S6 over `spread_decimal/5`** — `spread_decimal_follows_portions/7`, for the same amounts and portions as S5, negative portions included, and every mode. `share_near` in `SpreadingLemmas.lean` is the invariant: what remains is always within one unit of what is owed. Fixed and proven together, with `share_towards/2` in `Money.Rounding`. 2026-12-24, for 6.6.0.
 
 * [x] **Prove S5's errors** — `spread_decimal_refuses_zero_sums/7` (`{:error, :zero_portions}` for valid portions whose exact sum is zero), `spread_decimal_refuses_no_portions/6` (`{:error, :invalid_arguments}` for `[]`) and `spread_decimal_refuses_exponents/11` (`{:error, :exponent_out_of_range}` for valid portions, then a finite decimal with an exponent outside -6176 to 6144, then any portions). 2026-12-16, branch `formal-verification`.
 

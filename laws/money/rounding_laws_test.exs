@@ -2,12 +2,12 @@ defmodule Money.RoundingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  # Laws for `Money.Rounding.round_decimal/4`, the integer core of
-  # `Money.round/2`: R1 (totality), R2 (the shape of the result), R3 (the
+  # Laws for `Money.Rounding.round_decimal/4`, the rounding that
+  # `Money.spread/3` and `Money.to_integer_exp/2` share: R1 (totality), R2 (the shape of the result), R3 (the
   # chosen neighbour), R4 (idempotence) and R5 (monotonicity) of
   # plans/formal-verification.md; for `split_decimal/4`, the core of
   # `Money.split/3`: S1 to S4; for `spread_decimal/5`, the core of
-  # `Money.spread/3`: S5; and for `integer_exp_decimal/4`, the core of
+  # `Money.spread/3`: S5 and S6; and for `integer_exp_decimal/4`, the core of
   # `Money.to_integer_exp/2`: E1 and E2; for `put_fraction_decimal/3`, the
   # core of `Money.put_fraction/2`: P1; for `Money.Arithmetic.add/2`,
   # `sub/2` and `mult/2`: A1; for `add_money/2` and `sub_money/2`: A2; for
@@ -386,6 +386,39 @@ defmodule Money.RoundingLawsTest do
 
   def share_sum(_shares) do
     0
+  end
+
+  # S6: each share is zero, or has the sign of its portion when the
+  # rounded amount and the sum of the portions have the same sign, and the
+  # opposite sign when they do not. So a zero portion has a zero share.
+  def follows_portions?({:ok, shares}, {:ok, %Decimal{sign: sign, coef: coef}}, portions)
+      when is_integer(coef) do
+    shares_follow?(shares, portions, sign * coef * portion_sum(portions))
+  end
+
+  def follows_portions?(_result, _rounded, _portions) do
+    false
+  end
+
+  def shares_follow?(
+        [%Decimal{sign: sign, coef: coef} | shares],
+        [%Decimal{sign: portion_sign, coef: portion_coef, exp: portion_exp} | portions],
+        direction
+      )
+      when is_integer(coef) do
+    share = sign * coef
+    portion = value_at(portion_sign, portion_coef, portion_exp, -6176)
+
+    (share == 0 or share * portion * direction > 0) and
+      shares_follow?(shares, portions, direction)
+  end
+
+  def shares_follow?([], [], _direction) do
+    true
+  end
+
+  def shares_follow?(_shares, _portions, _direction) do
+    false
   end
 
   # S5: the first list followed by the second.
@@ -1362,6 +1395,53 @@ defmodule Money.RoundingLawsTest do
             (ge_of dn) (gt_of ip)
           have holds := spread_holds m s c e d i (gt_of ip) q qs
           simp [«spread_decimal_spreads:ensures/7», decimal_eval, spread, rounded, holds]
+      · simp at chosen
+      """
+
+    # S6: for the amounts and portions of S5, no share goes against its
+    # portion, and a portion of zero has a share of zero, whatever the
+    # rounding mode.
+    law spread_decimal_follows_portions(sign, coef, exp, portions, digits, increment, mode),
+      requires:
+        sign in [1, -1] and is_integer(coef) and coef >= 0 and is_integer(exp) and exp <= 6144 and
+          match?([_ | _], portions) and portions?(portions) and portion_sum(portions) != 0 and
+          is_integer(digits) and digits >= 0 and is_integer(increment) and increment > 0 and
+          mode?(mode),
+      ensures:
+        follows_portions?(
+          Rounding.spread_decimal(decimal(sign, coef, exp), portions, digits, increment, mode),
+          Rounding.round_decimal(decimal(sign, coef, exp), digits, increment, mode),
+          portions
+        ),
+      proof: ~LEAN"""
+      simp only [«spread_decimal_follows_portions:requires/7», Lynx.Term.true] at requires
+      rw [Lynx.Except.bind_eq_ok] at requires
+      obtain ⟨first, conditions, rest⟩ := requires
+      simp only [Lynx.Except.andAlso_eq_true] at rest
+      obtain ⟨⟨⟨⟨⟨⟨chosen, summed⟩, di⟩, dn⟩, ii⟩, ip⟩, moded⟩ := rest
+      split at chosen
+      · simp at chosen
+      · simp only [Lynx.Except.andAlso_eq_true] at conditions
+        obtain ⟨⟨⟨⟨⟨signed, ci⟩, cn⟩, ei⟩, eb⟩, consed⟩ := conditions
+        obtain ⟨c, rfl⟩ := integer_of ci
+        obtain ⟨e, rfl⟩ := integer_of ei
+        obtain ⟨d, rfl⟩ := integer_of di
+        obtain ⟨i, rfl⟩ := integer_of ii
+        obtain ⟨m, rfl, named⟩ := mode_of moded
+        obtain ⟨s, rfl, sign_one⟩ : ∃ s : Int, sign = .integer s ∧ (s = 1 ∨ s = -1) := by
+          rcases sign_of signed with h | h <;> exact ⟨_, h, by simp⟩
+        obtain ⟨qs, rfl, valid⟩ := portions_of _ chosen
+        cases qs with
+        | nil => simp [portionTerms] at consed
+        | cons q qs =>
+          rw [portion_sum_eval _ valid] at summed
+          have total : ((q :: qs).map (scaleOf (-6176))).sum ≠ 0 := by simpa using summed
+          have spread := spread_decimal_eval m named s c e d i sign_one (ge_of cn) (le_of eb)
+            (ge_of dn) (gt_of ip) q qs valid (spread_nonzero q qs valid total)
+          have rounded := round_decimal_eval m named s c e d i sign_one (ge_of cn) (le_of eb)
+            (ge_of dn) (gt_of ip)
+          have holds := spread_follows m s c e d i (gt_of ip) q qs valid (spread_nonzero q qs valid total)
+          simp [«spread_decimal_follows_portions:ensures/7», decimal_eval, spread, rounded, holds]
       · simp at chosen
       """
 

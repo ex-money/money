@@ -472,7 +472,7 @@ defmodule Money.Rounding do
          rounding_mode
        ) do
     units = sign * Kernel.div(coef, increment)
-    shares = spread_units(priors, units, total, units, rounding_mode, [])
+    shares = spread_units(priors, total, units, total, units, rounding_mode, [])
     {:ok, unit_decimals(shares, digits, increment)}
   end
 
@@ -535,18 +535,47 @@ defmodule Money.Rounding do
 
   @doc false
   # The shares in units, first portion first, given the sums before
-  # each portion but the first, last portion first. Each share is what
-  # remains less the units the portions before it should receive,
+  # each portion but the first, last portion first, and `through`, the
+  # sum of the portions up to the one whose share is next. Each share is
+  # what remains less the units the portions before it should receive,
   # rounded, and the first portion's share is what remains.
-  @spec spread_units([integer()], integer(), integer(), integer(), rounding_mode(), [integer()]) ::
+  @spec spread_units(
+          [integer()],
+          integer(),
+          integer(),
+          integer(),
+          integer(),
+          rounding_mode(),
           [integer()]
-  def spread_units([], _units, _total, remaining, _rounding_mode, shares) do
+        ) :: [integer()]
+  def spread_units([], _through, _units, _total, remaining, _rounding_mode, shares) do
     [remaining | shares]
   end
 
-  def spread_units([prior | priors], units, total, remaining, rounding_mode, shares) do
-    share = round_ratio(remaining * total - units * prior, total, rounding_mode)
-    spread_units(priors, units, total, remaining - share, rounding_mode, [share | shares])
+  def spread_units([prior | priors], through, units, total, remaining, rounding_mode, shares) do
+    direction = units * (through - prior) * total
+
+    share =
+      (remaining * total - units * prior)
+      |> round_ratio(total, rounding_mode)
+      |> share_towards(direction)
+
+    spread_units(priors, prior, units, total, remaining - share, rounding_mode, [share | shares])
+  end
+
+  @doc false
+  # A share, or zero when it does not have the sign of `direction`, which
+  # is zero for a portion of zero. The shares after a portion may already
+  # have taken part of a unit it is owed, so what remains less what is
+  # owed before it can be just below zero, and `:up` and `:half_up` would
+  # round that away from zero.
+  @spec share_towards(integer(), integer()) :: integer()
+  def share_towards(share, direction) when is_integer(share) and is_integer(direction) do
+    if share * direction > 0 do
+      share
+    else
+      0
+    end
   end
 
   @doc false

@@ -14,6 +14,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Done
 
+* [x] **Keep the sign of a portion in `Money.spread/3`** — `:half_up` and `:up` gave a zero portion a share, and `:up` a portion a share of the opposite sign (issue 216). Proven as law S6. 2026-12-24, for v6.6.0.
+
 * [x] **Round with Localize** — `Money.round/2` uses `Localize.Currency.round/3`, and rounding, splitting and spreading default to the digits money is formatted with. 2026-12-24, for v6.6.0.
 
 * [x] **Format money ranges** — `Money.to_range_string/3`, with the currency written once where the locale puts it. Design in [plans/money_range.md](plans/money_range.md). 2026-12-22, for v6.6.0.

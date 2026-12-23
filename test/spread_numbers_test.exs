@@ -141,4 +141,61 @@ defmodule MoneySpreadNumbersTest do
                Money.spread(Money.new(:USD, 10), portions)
     end
   end
+
+  describe "Money.spread/3 with a rounding mode that rounds away from zero" do
+    test "gives a zero portion a zero share" do
+      assert spread_amounts("0.01", [1, 0, 1], :half_up) == ["0.00", "0.00", "0.01"]
+      assert spread_amounts("0.01", [1, 0, 0, 1], :half_up) == ["0.00", "0.00", "0.00", "0.01"]
+      assert spread_amounts("10.05", [50, 0, 50], :half_up) == ["5.02", "0.00", "5.03"]
+      assert spread_amounts("-10.05", [50, 0, 50], :half_up) == ["-5.02", "0.00", "-5.03"]
+      assert spread_amounts("10.01", [50, 0, 50], :up) == ["5.00", "0.00", "5.01"]
+    end
+
+    test "gives no portion a share of the opposite sign" do
+      assert spread_amounts("0.02", [1, 1, 3], :up) == ["0.00", "0.00", "0.02"]
+      assert spread_amounts("0.02", [3, -1], :up) == ["0.03", "-0.01"]
+    end
+
+    # Every list of three small portions, and of four with a zero among
+    # them, for every rounding mode and small amounts of either sign.
+    test "gives each share the sign of its portion, or zero" do
+      portions =
+        for first <- -2..3, second <- -2..3, third <- -2..3, rest <- [[], [0], [1, 0]] do
+          [first, second | rest] ++ [third]
+        end
+
+      failures =
+        for portions <- portions,
+            total = Enum.sum(portions),
+            total != 0,
+            cents <- [-5, -2, -1, 1, 2, 3, 5],
+            mode <- [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up],
+            shares = spread_cents(cents, portions, mode),
+            Enum.sum(shares) != cents or not follows?(shares, portions, cents * total) do
+          {cents, portions, mode, shares}
+        end
+
+      assert Enum.take(failures, 10) == []
+    end
+
+    defp spread_amounts(amount, portions, mode) do
+      :USD
+      |> Money.new(amount)
+      |> Money.spread(portions, rounding_mode: mode)
+      |> Enum.map(&Decimal.to_string(&1.amount))
+    end
+
+    defp spread_cents(cents, portions, mode) do
+      :USD
+      |> Money.new(Decimal.new(1, 1, -2) |> Decimal.mult(cents))
+      |> Money.spread(portions, rounding_mode: mode)
+      |> Enum.map(&(&1.amount.sign * &1.amount.coef))
+    end
+
+    defp follows?(shares, portions, direction) do
+      shares
+      |> Enum.zip(portions)
+      |> Enum.all?(fn {share, portion} -> share == 0 or share * portion * direction > 0 end)
+    end
+  end
 end

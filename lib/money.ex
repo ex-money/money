@@ -3185,7 +3185,9 @@ defmodule Money do
   3. Starting with the last portion, calculate what the portions before it
      should receive, then subtract that from the amount still to spread and
      round the difference, as `Money.round/2` does, to give the portion's
-     share. The first portion receives what is left.
+     share. A difference that would give a portion of zero a share, or a
+     portion a share of the opposite sign, gives a share of zero. The first
+     portion receives what is left.
 
   For example, with `[2, 1]` as portions and `$1` to spread, 2/3 of the amount
   should remain after `1` receives its portion, so its share is `$1.00 - 0.6666…`

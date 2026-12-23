@@ -139,6 +139,17 @@ A custom currency's `:round_nearest` applies when `:currency_digits` is `:accoun
 
 A negative amount that rounds to zero is formatted with its sign, whatever the digits of the currency. "-$0.00" was already written this way, and JPY -0.4 is now "-¥0" where it was "¥0".
 
+### Spreading with `:half_up` or `:up`
+
+`Money.spread/3` with `rounding_mode: :half_up` or `:up` could give a portion of zero a share of one unit, positive or negative, and with `:up` a portion a share of the opposite sign. A portion of zero now has a share of zero, and the other shares differ to match:
+
+```elixir
+iex> Money.spread(Money.new(:USD, "10.05"), [50, 0, 50], rounding_mode: :half_up)
+[Money.new(:USD, "5.02"), Money.new(:USD, "0.00"), Money.new(:USD, "5.03")]
+```
+
+Money 6.5.0 returned 5.03, -0.01 and 5.03. Results that did not have such a share are the same as before, and the other rounding modes, including the default, are not affected.
+
 ### Very small amounts
 
 `Money.round/2` returns an error for an amount with an exponent below -6176, where it gave zero.
