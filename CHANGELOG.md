@@ -40,6 +40,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 ### Enhancements
 
+* `Money.to_string/2` accepts an integer `:currency_digits`, as `Money.round/2` does, where it was ignored. So `Money.new(:USD, "1.234", currency_digits: 3)` is formatted as "$1.234", not "$1.23", including when interpolated.
+
 * `Money.to_range_string/3` and `Money.to_range_string!/3` format a range of money with the currency written once, as in "$20.00–40.00" and "20,00–40,00 €". Options are those of `Money.to_string/2` except `:wrapper`, and `:approximate`.
 
 * `Money.spread/3` accepts `t:Decimal.t/0` portions, alone or mixed with integers and floats, and keeps all their digits. An improper list of portions returns an error, where it raised.

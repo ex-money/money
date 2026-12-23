@@ -5,6 +5,14 @@ defmodule Money.Protocol.Test do
     assert to_string(Money.new!(:USD, 100, fractional_digits: 4)) == "$100.0000"
   end
 
+  test "Money with an integer :currency_digits is written with those digits" do
+    money = Money.new(:USD, "1.234", currency_digits: 3)
+
+    assert to_string(money) == "$1.234"
+    assert "#{money}" == "$1.234"
+    assert Phoenix.HTML.Safe.to_iodata(money) == "$1.234"
+  end
+
   test "Subscription with String.Chars" do
     {:ok, plan} = Money.Subscription.Plan.new(Money.new(:USD, 10), :year)
     assert "$10.00 per year" = to_string(plan)

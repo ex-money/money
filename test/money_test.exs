@@ -1356,6 +1356,60 @@ defmodule MoneyTest do
     assert Phoenix.HTML.Safe.to_iodata(Money.new(:USD, 100)) == "$100.00"
   end
 
+  describe "Money.to_string/2 with :currency_digits" do
+    test "formats with an integer number of digits, stored or given" do
+      assert Money.to_string(Money.new(:USD, "1.234", currency_digits: 3)) == {:ok, "$1.234"}
+      assert Money.to_string(Money.new(:USD, "1.234"), currency_digits: 3) == {:ok, "$1.234"}
+      assert Money.to_string(Money.new(:USD, "1.234"), currency_digits: 0) == {:ok, "$1"}
+      assert Money.to_string(Money.new(:JPY, "1.5"), currency_digits: 2) == {:ok, "¥1.50"}
+
+      stored = Money.new(:USD, "1.234", currency_digits: 3)
+      assert Money.to_string(stored, currency_digits: 1) == {:ok, "$1.2"}
+      assert Money.to_string(stored, currency_digits: :accounting) == {:ok, "$1.23"}
+    end
+
+    test "formats the digits Money.round/2 rounds to, for ties as well" do
+      for code <- [:USD, :JPY, :KWD, :CHF],
+          digits <- 0..5,
+          amount <- ["0.5", "2.5", "1.25", "-1.235", "0.00005", "1234.56785"] do
+        money = Money.new(code, amount)
+        rounded = Money.round(money, currency_digits: digits)
+        options = [locale: :en, currency_symbol: :none, format: "0.00", currency_digits: digits]
+
+        assert {:ok, formatted} = Money.to_string(money, options)
+        assert Decimal.equal?(Decimal.new(formatted), rounded.amount)
+      end
+    end
+
+    test "gives way to an explicit :fractional_digits or :max_fractional_digits" do
+      money = Money.new(:USD, "1.2345", currency_digits: 3)
+
+      assert Money.to_string(money, fractional_digits: 1) == {:ok, "$1.2"}
+      assert Money.to_string(money, max_fractional_digits: 1) == {:ok, "$1.2"}
+      assert Money.to_string(money, min_fractional_digits: 4) == {:ok, "$1.2340"}
+      assert Money.to_string(money, fractional_digits: nil) == {:ok, "$1.234"}
+
+      whole = Money.new(:USD, 5, currency_digits: 3)
+      assert Money.to_string(whole, no_fraction_if_integer: true) == {:ok, "$5"}
+    end
+
+    # Localize 1.14.5 returns an error for these, where earlier versions
+    # ignore them, so the result is compared with what Localize gives.
+    test "leaves any other value to Localize" do
+      amount = Decimal.new("1.234")
+
+      for value <- [:bogus, "iso", -1, 6144, 1.5] do
+        expected = Localize.Number.to_string(amount, currency: :USD, currency_digits: value)
+
+        assert Money.to_string(Money.new(:USD, amount), currency_digits: value) == expected
+        assert Money.to_string(Money.new(:USD, amount, currency_digits: value)) == expected
+      end
+
+      assert Money.to_string(Money.new(:DKK, "1.30"), currency_digits: :cash) ==
+               {:ok, "DKK\u00A01.50"}
+    end
+  end
+
   test "that we use iso digits as default for to_integer_exp" do
     assert Money.to_integer_exp(Money.new(:COP, 1234)) == {:COP, 123_400, -2, Money.new(:COP, 0)}
   end

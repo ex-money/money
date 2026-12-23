@@ -119,6 +119,16 @@ defmodule Money.ToRangeStringTest do
       assert Money.to_range_string(first, last, currency_symbol: :symbol) == {:ok, "$20.00–40.00"}
     end
 
+    test "formats both amounts with an integer :currency_digits" do
+      first = Money.new(:USD, "1.234", currency_digits: 3)
+
+      assert Money.to_range_string(first, Money.new(:USD, 2)) == {:ok, "$1.234–2.000"}
+      assert range(:USD, "1.234", 2, currency_digits: 3) == {:ok, "$1.234–2.000"}
+
+      assert range(:USD, 1, 2, currency_digits: 3, no_fraction_if_integer: true) ==
+               {:ok, "$1–2"}
+    end
+
     test "keeps the order given and formats infinite amounts" do
       infinite = %Money{currency: :USD, amount: Decimal.new("Infinity")}
 

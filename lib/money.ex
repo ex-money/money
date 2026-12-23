@@ -100,6 +100,9 @@ defmodule Money do
   @maximum_exponent 6144
   @minimum_exponent -6176
 
+  # The most digits `Money.round/2` accepts as `:currency_digits`.
+  @maximum_currency_digits 6143
+
   alias Money.ExchangeRates
 
   @spec known_currencies() :: [atom(), ...]
@@ -1041,10 +1044,11 @@ defmodule Money do
 
   * `:currency_digits` is `:accounting` (the default) to format with the
     decimal digits CLDR defines for the currency, `:cash` to format with its
-    cash digits and round to its cash increment, or `:iso` to format with its
-    ISO 4217 digits. The default differs from that of `Money.round/2`, which
-    is `:iso`, and an integer is not a valid value: use `:fractional_digits`
-    to format with a given number of digits.
+    cash digits and round to its cash increment, `:iso` to format with its
+    ISO 4217 digits, or an integer number of digits from `0` to `6143`. The
+    default differs from that of `Money.round/2`, which is `:iso`. An integer
+    is the same as `:fractional_digits`, and has no effect when
+    `:fractional_digits` or `:max_fractional_digits` is also given.
 
   * Any other options are passed to `Localize.Number.to_string/2`.
 
@@ -1067,6 +1071,9 @@ defmodule Money do
 
       iex> Money.to_string Money.new(:DKK, "1.30"), currency_digits: :cash
       {:ok, "DKK 1.50"}
+
+      iex> Money.to_string Money.new(:USD, "1.234"), currency_digits: 3
+      {:ok, "$1.234"}
 
       iex> Money.to_string Money.new(:USD, 1234), format: :long
       {:ok, "1,234.00 US dollars"}
@@ -1105,6 +1112,7 @@ defmodule Money do
         |> Keyword.merge(format_options)
         |> Keyword.merge(options)
         |> maybe_no_fractional_digits(money)
+        |> translate_currency_digits()
         |> translate_format_option()
 
       Localize.Number.to_string(money.amount, options)
@@ -1161,6 +1169,29 @@ defmodule Money do
   defp maybe_no_fractional_digits(options, money) do
     if integer?(money) && options[:no_fraction_if_integer] do
       Keyword.put(options, :fractional_digits, 0)
+    else
+      options
+    end
+  end
+
+  # `Money.round/2` takes a number of digits as `:currency_digits`, which
+  # Localize takes as `:fractional_digits`. Any other value is left for
+  # Localize, which accepts `:accounting`, `:cash` and `:iso`.
+  defp translate_currency_digits(options) do
+    {currency_digits, other_options} = Keyword.pop(options, :currency_digits)
+
+    if currency_digits in 0..@maximum_currency_digits do
+      put_default_fractional_digits(other_options, currency_digits)
+    else
+      options
+    end
+  end
+
+  # Localize lets `:fractional_digits` override `:max_fractional_digits`,
+  # so a maximum the caller gave is kept by not setting the digits.
+  defp put_default_fractional_digits(options, digits) do
+    if is_nil(options[:fractional_digits]) and is_nil(options[:max_fractional_digits]) do
+      Keyword.put(options, :fractional_digits, digits)
     else
       options
     end
@@ -1354,6 +1385,7 @@ defmodule Money do
         options
         |> Keyword.put(:locale, locale || Localize.get_locale())
         |> maybe_no_fractional_digits(money_start, money_end)
+        |> translate_currency_digits()
         |> translate_format_option()
         |> Keyword.pop(:approximate, false)
 
