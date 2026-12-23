@@ -2,13 +2,13 @@
 
 Functional work on ex_money. Designs live in `plans/`; what shipped is in the CHANGELOG.
 
-## Open
+## Blocked
 
-* [ ] **Review PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback. Two retriever crashes (a callback returning the wrong shape, a `DateTime` near year 9999), a breaking change for date-only services and no CHANGELOG entry remain.
-
-* [ ] **Tax labels and display helpers** — snapshot tax rates and their display. Design in [plans/money_tax.md](plans/money_tax.md).
+* [ ] **Merge PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback, then its CHANGELOG entry and the 6.6.0 release. Blocked on the author's changes: a separate store for period rates, validation of the `DateTime`, periods computed in the caller with a maximum, and `{:error, reason}` in the callback's spec.
 
 ## Deferred
+
+* [ ] **Tax labels and display helpers** — to be a separate library, `money_tax`, since its data and release cadence are its own. Revive by creating its repository and moving [plans/money_tax.md](plans/money_tax.md) there.
 
 * [ ] **Prove `Money.Financial`** — it computes with floats and `:math.pow/2`, which Lynx treats as opaque. Revive if it moves to decimal arithmetic.
 

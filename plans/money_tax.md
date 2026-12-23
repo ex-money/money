@@ -1,6 +1,8 @@
 # `money_tax` — tax labels, snapshot rates, and display helpers
 
-**Status:** planning, 2026-05-15
+**Status:** deferred, 2026-12-22
+
+This is work for a separate library, `money_tax`, and not for `ex_money`. The plan moves to that repository when it is created.
 
 **Owner:** Money maintainers
 
