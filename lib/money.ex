@@ -93,15 +93,13 @@ defmodule Money do
   # Default mode for rounding is :half_even, also known
   # as bankers rounding
   @default_rounding_mode :half_even
+  @rounding_modes [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up]
 
-  # The bounds of Decimal's default context: `Money.round/2` rounds
-  # amounts whose exponent is at most 6144 (its `emax`), so the integers
-  # it computes stay small. `Money.Rounding` bounds the digits.
+  # The bounds of Decimal's default context, its `emax` and `etiny`: an
+  # amount with an exponent outside them is not rounded, so the integers
+  # that rounding computes stay small.
   @maximum_exponent 6144
   @minimum_exponent -6176
-
-  # The most digits `Money.round/2` accepts as `:currency_digits`.
-  @maximum_currency_digits 6143
 
   alias Money.ExchangeRates
 
@@ -1046,9 +1044,10 @@ defmodule Money do
     decimal digits CLDR defines for the currency, `:cash` to format with its
     cash digits and round to its cash increment, `:iso` to format with its
     ISO 4217 digits, or an integer number of digits from `0` to `6143`. The
-    default differs from that of `Money.round/2`, which is `:iso`. An integer
-    is the same as `:fractional_digits`, and has no effect when
-    `:fractional_digits` or `:max_fractional_digits` is also given.
+    values and the default are those of `Money.round/2`, so a rounded money
+    is formatted as it was rounded. `:fractional_digits`,
+    `:min_fractional_digits` and `:max_fractional_digits` still set the
+    number of digits shown.
 
   * Any other options are passed to `Localize.Number.to_string/2`.
 
@@ -1112,7 +1111,6 @@ defmodule Money do
         |> Keyword.merge(format_options)
         |> Keyword.merge(options)
         |> maybe_no_fractional_digits(money)
-        |> translate_currency_digits()
         |> translate_format_option()
 
       Localize.Number.to_string(money.amount, options)
@@ -1169,29 +1167,6 @@ defmodule Money do
   defp maybe_no_fractional_digits(options, money) do
     if integer?(money) && options[:no_fraction_if_integer] do
       Keyword.put(options, :fractional_digits, 0)
-    else
-      options
-    end
-  end
-
-  # `Money.round/2` takes a number of digits as `:currency_digits`, which
-  # Localize takes as `:fractional_digits`. Any other value is left for
-  # Localize, which accepts `:accounting`, `:cash` and `:iso`.
-  defp translate_currency_digits(options) do
-    {currency_digits, other_options} = Keyword.pop(options, :currency_digits)
-
-    if currency_digits in 0..@maximum_currency_digits do
-      put_default_fractional_digits(other_options, currency_digits)
-    else
-      options
-    end
-  end
-
-  # Localize lets `:fractional_digits` override `:max_fractional_digits`,
-  # so a maximum the caller gave is kept by not setting the digits.
-  defp put_default_fractional_digits(options, digits) do
-    if is_nil(options[:fractional_digits]) and is_nil(options[:max_fractional_digits]) do
-      Keyword.put(options, :fractional_digits, digits)
     else
       options
     end
@@ -1385,7 +1360,6 @@ defmodule Money do
         options
         |> Keyword.put(:locale, locale || Localize.get_locale())
         |> maybe_no_fractional_digits(money_start, money_end)
-        |> translate_currency_digits()
         |> translate_format_option()
         |> Keyword.pop(:approximate, false)
 
@@ -3294,9 +3268,10 @@ defmodule Money do
     {:error, {Money.Invalid, "Cannot spread #{inspect(other)}"}}
   end
 
-  # Digital tokens are not rounded. `Money.Rounding.spread_decimal/5`
-  # rounds the amount and every share once, exactly, and its errors are
-  # turned into messages.
+  # Digital tokens are not rounded. Any other amount is rounded as
+  # `round/2` rounds it, which is what the shares add up to, and
+  # `Money.Rounding.spread_decimal/5` rounds every share once, exactly.
+  # Its errors are turned into messages.
   defp spread_money(%Money{currency: token_id} = money, portions, _options)
        when is_digital_token(token_id) do
     with {:ok, decimals} <- portion_decimals(portions) do
@@ -3306,21 +3281,28 @@ defmodule Money do
 
   defp spread_money(%Money{currency: code, amount: amount}, portions, options) do
     with {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options),
-         {:ok, decimals} <- portion_decimals(portions) do
-      case Money.Rounding.spread_decimal(amount, decimals, digits, increment, rounding_mode) do
-        {:ok, shares} -> Enum.map(shares, &%Money{currency: code, amount: &1})
-        {:error, reason} -> {:error, spread_error(reason, amount, portions)}
-      end
+         {:ok, decimals} <- portion_decimals(portions),
+         {:ok, rounded} <- round_amount(amount, code, options) do
+      rounded
+      |> Money.Rounding.spread_decimal(decimals, digits, increment, rounding_mode)
+      |> spread_result(code, amount, portions)
     end
+  end
+
+  defp spread_result({:ok, shares}, code, _amount, _portions) do
+    Enum.map(shares, &%Money{currency: code, amount: &1})
+  end
+
+  defp spread_result({:error, reason}, _code, amount, portions) do
+    {:error, spread_error(reason, amount, portions)}
   end
 
   # A token's shares, last portion first: what remains less the amount
   # times the portions before it over the total, to 34 digits.
   defp spread_token(%Money{currency: token_id, amount: amount}, decimals) do
-    case token_spread(amount, decimals) do
-      {:ok, shares} -> Enum.map(shares, &%Money{currency: token_id, amount: &1})
-      {:error, reason} -> {:error, spread_error(reason, amount, decimals)}
-    end
+    amount
+    |> token_spread(decimals)
+    |> spread_result(token_id, amount, decimals)
   end
 
   defp token_spread(amount, decimals) do
@@ -3442,20 +3424,30 @@ defmodule Money do
     `:half_even` which is also known as "banker's rounding".
 
   * `:currency_digits` which determines the digits and the increment
-    to round to. The valid options are `:iso` for the ISO 4217 digits,
-    or CLDR's digits for a currency that ISO 4217 does not list,
-    `:accounting` for CLDR's digits, `:cash` for CLDR's cash digits
-    and cash increment, or an integer number of digits from `0` to
-    `6143`. The default is `:iso`.
+    to round to. The valid options are `:accounting` for CLDR's digits
+    and increment, `:cash` for CLDR's cash digits and cash increment,
+    `:iso` for the ISO 4217 digits, or CLDR's digits for a currency
+    that ISO 4217 does not list, or an integer number of digits from
+    `0` to `6143`. `:iso` and an integer have no increment. The default
+    is `:accounting`, as it is for `Money.to_string/2`.
 
   ### Notes
+
+  The money is rounded by `Localize.Currency.round/3`, with the digits
+  and increment that `Money.to_string/2` formats with. So a rounded
+  money is written as the unrounded one is, given the same options.
 
   The amount is rounded to the currency digits that `:currency_digits`
   selects. Most currencies round to the last of those digits, but some
   have a rounding increment for cash: `:CHF` rounds to `0.05`, `:DKK`
   to `0.50` and `:HUF` to `5` with no decimal digits. The increment is
-  applied when `:currency_digits` is `:cash`, or always for a custom
-  currency defined with `:round_nearest`.
+  applied when `:currency_digits` is `:cash`. That of a custom currency
+  defined with `:round_nearest` is applied when it is `:accounting`.
+
+  Some currencies have fewer digits in CLDR than in ISO 4217: `:IRR`
+  has none and two. Give `currency_digits: :iso` for the ISO digits,
+  which are the default of `Money.to_integer_exp/2` and
+  `Money.from_integer/3`.
 
   An amount is rounded once, to the multiple of the increment that
   `:rounding_mode` chooses for the amount itself, and the result keeps
@@ -3464,7 +3456,8 @@ defmodule Money do
 
   Rounding is exact and does not use the caller's `Decimal.Context`,
   so an amount wider than its precision is rounded without loss. A
-  `NaN` amount is returned unchanged.
+  negative amount that rounds to zero is a negative zero, written as
+  "-$0.00". A `NaN` amount is returned unchanged.
 
   Digital tokens (crypto currencies) do not have formal definitions
   of decimal digits or rounding strategies. Therefore the `money` is
@@ -3475,9 +3468,10 @@ defmodule Money do
   * a rounded `t:Money.t/0`, or
 
   * `{:error, {exception, message}}` if the money's currency cannot
-    be resolved or has an invalid rounding increment, an option is
-    invalid, the amount is infinite or its exponent is above `6144`,
-    or `money` is not a `t:Money.t/0`.
+    be resolved or has invalid digits or an invalid rounding
+    increment, an option is invalid, the amount is infinite or its
+    exponent is outside `-6176` to `6144`, or `money` is not a
+    `t:Money.t/0`.
 
   ### Examples
 
@@ -3498,6 +3492,12 @@ defmodule Money do
 
       iex> Money.round Money.new("123.7456", :JPY)
       Money.new(:JPY, "124")
+
+      iex> Money.round Money.new("123.7456", :IRR)
+      Money.new(:IRR, "124")
+
+      iex> Money.round Money.new("123.7456", :IRR), currency_digits: :iso
+      Money.new(:IRR, "123.75")
 
   """
   @spec round(Money.t(), Keyword.t()) :: Money.t() | {:error, {module(), binary()}}
@@ -3521,58 +3521,84 @@ defmodule Money do
   end
 
   defp round_money(%Money{currency: code, amount: amount}, options) do
-    with {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options),
-         {:ok, rounded} <- round_amount(amount, digits, increment, rounding_mode) do
+    with {:ok, rounded} <- round_amount(amount, code, options) do
       %Money{currency: code, amount: rounded}
     end
   end
 
-  # The digits, the increment and the rounding mode `round/2`, `split/3`,
-  # `spread/3` and `to_integer_exp/2` round with. `Money.Rounding` chooses
-  # them from the currency and the options and returns its errors as
-  # data, which become messages here.
+  # The digits, the increment and the rounding mode `split/3`, `spread/3`
+  # and `to_integer_exp/2` round with. `Localize.Currency` chooses the
+  # digits and the increment, as it does for `round/2` and for formatting.
   defp rounding_terms(code, options) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
-      case Money.Rounding.rounding_terms(currency, options) do
-        {:ok, terms} -> {:ok, terms}
-        {:error, reason} -> {:error, terms_error(reason, code)}
+    with {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, rounding_mode} <- rounding_mode(options) do
+      case Localize.Currency.rounding_terms(currency, options) do
+        {:ok, {digits, increment}} -> {:ok, {digits, increment, rounding_mode}}
+        {:error, exception} -> {:error, localize_error(exception, code)}
       end
     end
   end
 
-  defp terms_error({:invalid_digits, digits}, _code) do
-    invalid_digits_error(digits)
+  defp rounding_mode(options) do
+    rounding_mode = options[:rounding_mode] || @default_rounding_mode
+
+    if rounding_mode in @rounding_modes do
+      {:ok, rounding_mode}
+    else
+      {:error, invalid_rounding_mode_error(rounding_mode)}
+    end
   end
 
-  defp terms_error({:invalid_currency_digits, digits}, code) do
-    {Money.InvalidCurrencyError,
-     "The currency #{inspect(code)} has invalid digits. Found #{inspect(digits)}"}
-  end
-
-  defp terms_error({:invalid_increment, increment}, code) do
-    {Money.InvalidCurrencyError,
-     "The currency #{inspect(code)} has an invalid rounding increment. " <>
-       "Found #{inspect(increment)}"}
-  end
-
-  defp terms_error({:invalid_rounding_mode, rounding_mode}, _code) do
+  defp invalid_rounding_mode_error(rounding_mode) do
     {ArgumentError, "Invalid :rounding_mode. Found #{inspect(rounding_mode)}"}
   end
 
-  defp terms_error({:invalid_currency, currency}, code) do
-    {Money.InvalidCurrencyError,
-     "The currency #{inspect(code)} is not a currency. Found #{inspect(currency)}"}
+  # Localize rounds the amount, once and exactly, with integers alone, so
+  # the caller's Decimal context cannot change the result. It returns an
+  # infinite amount unchanged, which is an error here, and relies on the
+  # fields of the Decimal being valid ones.
+  defp round_amount(%Decimal{sign: sign, coef: coef, exp: exp} = amount, code, options)
+       when sign in [1, -1] and is_integer(exp) and
+              ((is_integer(coef) and coef >= 0) or coef in [:NaN, :inf]) do
+    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
+      case Localize.Currency.round(amount, currency, options) do
+        {:ok, %Decimal{coef: :inf}} -> {:error, rounding_error(:infinite_amount, amount)}
+        {:ok, rounded} -> {:ok, rounded}
+        {:error, exception} -> {:error, localize_error(exception, code)}
+      end
+    end
   end
 
-  # The increment is counted in units of the last digit, so `5` with two
-  # digits is `0.05` and `5` with no digits is `5`. `Money.Rounding`
-  # rounds once, straight to a multiple of the increment, with integers
-  # alone, so the caller's Decimal context cannot change the result.
-  defp round_amount(amount, digits, increment, rounding_mode) do
-    case Money.Rounding.round_decimal(amount, digits, increment, rounding_mode) do
-      {:ok, rounded} -> {:ok, rounded}
-      {:error, reason} -> {:error, rounding_error(reason, amount)}
-    end
+  defp round_amount(amount, _code, _options) do
+    {:error, rounding_error(:invalid_arguments, amount)}
+  end
+
+  # The errors of `Localize.Currency.round/3` and `rounding_terms/2`: an
+  # invalid option, an amount whose exponent is out of range, or a custom
+  # currency whose digits or increment are invalid.
+  defp localize_error(
+         %Localize.InvalidValueError{expected: :currency_digits, value: digits},
+         _code
+       ) do
+    invalid_digits_error(digits)
+  end
+
+  defp localize_error(%Localize.InvalidValueError{expected: :rounding_mode, value: mode}, _code) do
+    invalid_rounding_mode_error(mode)
+  end
+
+  defp localize_error(%Localize.InvalidValueError{value: %Decimal{exp: exp} = amount}, _code)
+       when exp > @maximum_exponent or exp < @minimum_exponent do
+    rounding_error(:exponent_out_of_range, amount)
+  end
+
+  defp localize_error(%Localize.InvalidValueError{value: %Decimal{}} = exception, _code) do
+    {Money.InvalidAmountError, Exception.message(exception)}
+  end
+
+  defp localize_error(exception, code) do
+    {Money.InvalidCurrencyError,
+     "The currency #{inspect(code)} cannot be rounded. #{Exception.message(exception)}"}
   end
 
   defp rounding_error(:infinite_amount, _amount) do
@@ -4116,15 +4142,41 @@ defmodule Money do
   money with an implied exponent the `Money` has to be rounded
   potentially leaving a remainder.
 
+  > #### The default digits differ from the rest of Money {: .warning}
+  >
+  > `to_integer_exp/2` and `from_integer/3` default to
+  > `currency_digits: :iso`, the ISO 4217 digits. `Money.round/2`,
+  > `Money.split/3`, `Money.spread/3` and `Money.to_string/2` default to
+  > `currency_digits: :accounting`, the CLDR digits.
+  >
+  > The integer has no decimal point, so whoever receives it must know
+  > how many of its digits are decimals. Payment services and other
+  > financial systems take that number from ISO 4217. CLDR describes how
+  > amounts are written for people, and gives some currencies fewer
+  > digits. With the CLDR digits, COP 1234 would be the integer `1234`,
+  > which a service that counts in ISO digits reads as COP 12.34.
+  >
+  > The two are the same for most currencies. They differ for `:COP`,
+  > `:HUF`, `:IDR`, `:IQD` and others, listed in the
+  > [upgrading guide](upgrading.html#rounding-and-formatting-agree).
+  > For those, an amount that is not rounded first can give an integer
+  > that is not the amount `Money.to_string/2` shows: COP 1234.56 is
+  > shown as 1,235 and gives `123456`. Call `Money.round/2` first to
+  > send the amount shown. If the service counts in other digits, give
+  > `:currency_digits`, and give the same value to both functions.
+
   ### Arguments
 
   * `money` is any `t:Money.t/0` struct returned by `Money.Currency.new/2`.
 
-  * `options` is a keyword list of options passed to `Money.round/2`.
+  * `options` is a keyword list of options.
 
   ### Options
 
-  The options are those of `Money.round/2`.
+  The options are those of `Money.round/2`, except that the default of
+  `:currency_digits` is `:iso`, for the
+  [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) digits that such
+  services expect, and not `:accounting`.
 
   ### Notes
 
@@ -4151,6 +4203,15 @@ defmodule Money do
       iex> Money.to_integer_exp(m)
       {:USD, 20000, -2, Money.new(:USD, "0.00")}
 
+      iex> m = Money.new(:COP, "1234.56")
+      Money.new(:COP, "1234.56")
+      iex> Money.to_integer_exp(m)
+      {:COP, 123456, -2, Money.new(:COP, "0.00")}
+      iex> m |> Money.round() |> Money.to_integer_exp()
+      {:COP, 123500, -2, Money.new(:COP, "0")}
+      iex> Money.to_integer_exp(m, currency_digits: :accounting)
+      {:COP, 1235, 0, Money.new(:COP, "-0.44")}
+
   """
   @spec to_integer_exp(Money.t(), Keyword.t()) ::
           {atom() | String.t(), integer(), integer(), Money.t()}
@@ -4162,7 +4223,8 @@ defmodule Money do
     # returns the integer and the remainder with integer arithmetic, so
     # every digit is kept whatever the caller's `Decimal.Context`.
     with :ok <- check_options(options),
-         {:ok, {digits, increment, rounding_mode}} <- rounding_terms(code, options),
+         {:ok, {digits, increment, rounding_mode}} <-
+           rounding_terms(code, default_to_iso_digits(options)),
          {:ok, {integer, remainder}} <-
            integer_exp_amount(amount, digits, increment, rounding_mode) do
       {code, integer, -digits, %Money{currency: code, amount: remainder}}
@@ -4181,6 +4243,12 @@ defmodule Money do
     end
   end
 
+  # Services that take money as an integer count it in ISO 4217 digits, so
+  # `to_integer_exp/2` and `from_integer/3` default to those digits.
+  defp default_to_iso_digits(options) do
+    Keyword.put(options, :currency_digits, options[:currency_digits] || :iso)
+  end
+
   defp integer_exp_amount(amount, digits, increment, rounding_mode) do
     case Money.Rounding.integer_exp_decimal(amount, digits, increment, rounding_mode) do
       {:ok, integer_and_remainder} ->
@@ -4197,6 +4265,25 @@ defmodule Money do
   @doc """
   Convert an integer representation of money into a `Money` struct.
 
+  > #### The default digits differ from the rest of Money {: .warning}
+  >
+  > `from_integer/3` and `to_integer_exp/2` default to
+  > `currency_digits: :iso`, the ISO 4217 digits. `Money.round/2`,
+  > `Money.split/3`, `Money.spread/3` and `Money.to_string/2` default to
+  > `currency_digits: :accounting`, the CLDR digits.
+  >
+  > An integer does not say how many of its digits are decimals. Payment
+  > services and other financial systems take that number from ISO 4217,
+  > where CLDR describes how amounts are written for people and gives
+  > some currencies fewer digits. ISO 4217 gives `:COP` two digits and
+  > CLDR none, so `123400` is COP 1234 by default, and would be
+  > COP 123400 with the CLDR digits.
+  >
+  > The two are the same for most currencies. They differ for `:COP`,
+  > `:HUF`, `:IDR`, `:IQD` and others, listed in the
+  > [upgrading guide](upgrading.html#rounding-and-formatting-agree). If
+  > the integer was made with other digits, give `:currency_digits`.
+
   ### Arguments
 
   * `integer` is an integer representation of a money amount including
@@ -4205,8 +4292,8 @@ defmodule Money do
     was provided.
 
   * `currency` is the currency code for the `integer`.  The assumed
-    decimal precision is derived from the currency code if no `fractional_digits`
-    option is specified.
+    decimal precision is the ISO 4217 digits of the currency if no
+    `:currency_digits` option is specified.
 
   * `options` is a keyword list of options.
 
@@ -4217,7 +4304,8 @@ defmodule Money do
     `:iso` or a non-negative integer. The default is `:iso` which uses the
     [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) definition of
     currency digits, or the CLDR definition for a currency that ISO 4217
-    does not list.
+    does not list. This is not the default of `Money.round/2`, which is
+    `:accounting`.
 
   All other options are passed to `Money.new/3`.
 
@@ -4238,8 +4326,8 @@ defmodule Money do
   * Since converting an integer to a money amount is very
     sensitive to the number of fractional digits specified it is
     important to be very clear about the precision of the data used
-    with this function and care taken in specifying the `:fractional_digits`
-    parameter.
+    with this function and care taken in specifying the `:currency_digits`
+    option.
 
   ### Examples
 
@@ -4257,6 +4345,12 @@ defmodule Money do
 
       iex> Money.from_integer(20012, :IQD)
       Money.new(:IQD, "20.012")
+
+      iex> Money.from_integer(123400, :COP)
+      Money.new(:COP, "1234.00")
+
+      iex> Money.from_integer(1234, :COP, currency_digits: :accounting)
+      Money.new(:COP, "1234")
 
   """
   @spec from_integer(integer, currency_reference(), Keyword.t()) ::
@@ -4289,11 +4383,14 @@ defmodule Money do
   end
 
   defp digits_from_options(currency_data, options) when is_list(options) do
-    {fractional_digits, options} = Keyword.pop(options, :currency_digits)
+    {currency_digits, other_options} =
+      options
+      |> default_to_iso_digits()
+      |> Keyword.pop(:currency_digits)
 
-    case Money.Rounding.currency_digits(currency_data, fractional_digits) do
-      {:ok, digits} -> {:ok, digits, options}
-      {:error, reason} -> {:error, terms_error(reason, currency_data.code)}
+    case Localize.Currency.rounding_terms(currency_data, currency_digits: currency_digits) do
+      {:ok, {digits, _increment}} -> {:ok, digits, other_options}
+      {:error, exception} -> {:error, localize_error(exception, currency_data.code)}
     end
   end
 

@@ -58,7 +58,7 @@ In `mix.exs`, replace the CLDR dependencies with `localize`:
 {:ex_cldr_units, "~> 3.19", optional: true},
 
 # Add this:
-{:localize, "~> 1.14"},
+{:localize, "~> 1.15"},
 ```
 
 ### Remove backend modules

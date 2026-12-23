@@ -313,7 +313,10 @@ defmodule Money.CustomCurrencyTest do
                    cash_round_nearest: increment
                  )
 
-        assert Money.Rounding.currency_shaped?(currency)
+        for choice <- [:accounting, :cash, :iso] do
+          assert {:ok, {_digits, _increment}} =
+                   Localize.Currency.rounding_terms(currency, currency_digits: choice)
+        end
       end
     end
   end
@@ -386,9 +389,10 @@ defmodule Money.CustomCurrencyTest do
     end
 
     # Increments that are even, odd, one, and do not divide a power of
-    # ten, as cash and as `:round_nearest`, at zero to three digits and
-    # with an integer `:currency_digits`. The result is the multiple the
-    # mode chooses for the amount itself, with the digits kept.
+    # ten, as cash and as `:round_nearest`, at zero to three digits. The
+    # ISO digits and an integer `:currency_digits` have no increment. The
+    # result is the multiple the mode chooses for the amount itself, with
+    # the digits kept.
     test "Money.round/2 rounds once to the nearest multiple of a custom increment" do
       ensure_currency(:XRI1, name: "Inc1", digits: 2, cash_round_nearest: 10)
       ensure_currency(:XRI2, name: "Inc2", digits: 2, cash_round_nearest: 3)
@@ -401,8 +405,9 @@ defmodule Money.CustomCurrencyTest do
         {:XRI2, :cash, 2, 3},
         {:XRI3, :cash, 0, 25},
         {:XRI4, :cash, 3, 1},
-        {:XRI5, :iso, 2, 20},
-        {:XRI5, 1, 1, 20}
+        {:XRI5, :accounting, 2, 20},
+        {:XRI5, :iso, 2, 1},
+        {:XRI5, 1, 1, 1}
       ]
 
       failures =

@@ -1,8 +1,10 @@
 # Formal verification with Lynx
 
-**Status:** in progress, 2026-12-22
+**Status:** in progress, 2026-12-24
 
 This plan looks at where formal verification with José Valim's Lynx would pay off in ex_money, which is used with real money. It ranks Money's core functions by how much real-money correctness rests on them and proposes two first picks for Kip to choose from: cash and currency rounding (`Money.round/2`), and splitting a money into equal parts (`Money.split/3`). Surveying them turned up defects that a law would have caught, the most serious being that `Money.round/2` with `currency_digits: :cash` does not round to the nearest multiple of the increment for DKK and MRU. They are listed under "Defects found while surveying"; the double rounding, the `round/2`, `split/3` and `put_fraction/2` defects, the arithmetic raises and the `spread/3` defects are fixed for 6.5.0, and every candidate in the table except `Money.Financial` now has laws. A setup spike in this branch proves one law about `Money.compare/2`, so the environment, the dependency and the proof loop are known to work.
+
+Since 6.6.0 `Money.round/2` rounds with `Localize.Currency.round/3`, so that rounding and formatting cannot differ (Kip, 2026-12-24, superseding the decision of 2026-12-16 that Money keeps its own). `Localize.Currency.rounding_terms/2` chooses the digits and the increment. `Money.Rounding.rounding_terms/2`, `currency_shaped?/1` and their two laws were removed. `Money.Rounding.round_decimal/4` and its laws remain, for `split/3`, `spread/3`, `to_integer_exp/2` and `Money.Proration`, and a test checks that it agrees with Localize.
 
 ## What Lynx is
 

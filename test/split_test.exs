@@ -187,7 +187,7 @@ defmodule Money.SplitTest do
       if options[:currency_digits] == :cash do
         {currency.cash_digits, currency.cash_rounding}
       else
-        {currency.iso_digits || currency.digits, currency.rounding}
+        {currency.digits, currency.rounding}
       end
 
     if increment in [0, nil] do

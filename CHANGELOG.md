@@ -10,6 +10,18 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 **Check before upgrading if your application charges when the interval start date changes.** Subscriptions billed on the 29th, 30th or 31st can have a corrected start date for an interval already billed, March 31st where it was March 28th, and must not be charged for it again. The same applies to a plan changed with `prorate: :period`, whose first interval now lasts until its days of credit run out.
 
+**`Money.round/2` now rounds to the CLDR digits by default, not the ISO 4217 digits.** Amounts in currencies whose digits differ, such as `:IDR`, `:COP` and `:HUF`, round to whole units. The [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html#rounding-and-formatting-agree) lists them and shows how to keep the ISO digits.
+
+### Breaking Changes
+
+* `Money.round/2`, `Money.split/3` and `Money.spread/3` default to `currency_digits: :accounting`, as `Money.to_string/2` does, where they defaulted to `:iso`. So IRR 1.5 rounds to 2, not 1.50; `Money.to_integer_exp/2` and `Money.from_integer/3` still default to `:iso`.
+
+* `Money.round/2` rounds with `Localize.Currency.round/3`, whose digits and increment also format money, so a rounded money is written as the unrounded one is. This requires Localize 1.15.
+
+* `:iso` and an integer `:currency_digits` no longer apply the `:round_nearest` of a custom currency; `:accounting`, the default, does. An amount with an exponent below -6176 returns an error, where it rounded to zero.
+
+* A negative amount that rounds to zero is formatted with its sign in a currency with no digits, so JPY -0.4 is "-¥0" where it was "¥0". `Money.round/2` already kept the sign, as did "-$0.00".
+
 ### Bug Fixes
 
 * `Money.Subscription.change_plan/3` measures the credit over the days of the current interval, where it used the length of an interval starting on the change date. So 15 of the 31 days from January 15th left on a USD 31 plan credit 15.00 where they credited 16.61.
@@ -40,7 +52,7 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 ### Enhancements
 
-* `Money.to_string/2` accepts an integer `:currency_digits`, as `Money.round/2` does, where it was ignored. So `Money.new(:USD, "1.234", currency_digits: 3)` is formatted as "$1.234", not "$1.23", including when interpolated.
+* `Money.to_string/2` accepts an integer `:currency_digits`, as `Money.round/2` does, where it was ignored, and returns an error for an invalid one. So `Money.new(:USD, "1.234", currency_digits: 3)` is formatted as "$1.234", not "$1.23", including when interpolated.
 
 * `Money.to_range_string/3` and `Money.to_range_string!/3` format a range of money with the currency written once, as in "$20.00–40.00" and "20,00–40,00 €". Options are those of `Money.to_string/2` except `:wrapper`, and `:approximate`.
 

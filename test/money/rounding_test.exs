@@ -85,81 +85,18 @@ defmodule Money.RoundingTest do
              {:error, :invalid_arguments}
   end
 
-  test "rounding_terms/2 chooses the digits, increment and mode from a currency and options" do
-    {:ok, chf} = Money.Currency.currency_for_code(:CHF)
-    {:ok, huf} = Money.Currency.currency_for_code(:HUF)
+  # `Money.round/2` rounds with Localize, and `Money.spread/3`,
+  # `Money.to_integer_exp/2` and `Money.Proration` with this module.
+  test "round_decimal/4 agrees with Localize.Currency.round/3" do
+    for {code, choice} <- [USD: :accounting, JPY: :accounting, KWD: :iso, CHF: :cash, HUF: :cash],
+        {:ok, {digits, increment}} =
+          Localize.Currency.rounding_terms(code, currency_digits: choice),
+        amount <- RoundingOracle.amounts(digits),
+        mode <- RoundingOracle.modes() do
+      options = [currency_digits: choice, rounding_mode: mode]
 
-    assert Money.Rounding.rounding_terms(chf, []) == {:ok, {2, 1, :half_even}}
-    assert Money.Rounding.rounding_terms(chf, currency_digits: :cash) == {:ok, {2, 5, :half_even}}
-    assert Money.Rounding.rounding_terms(huf, currency_digits: :cash) == {:ok, {0, 5, :half_even}}
-
-    assert Money.Rounding.rounding_terms(huf, currency_digits: :accounting) ==
-             {:ok, {0, 1, :half_even}}
-
-    assert Money.Rounding.rounding_terms(huf, []) == {:ok, {2, 1, :half_even}}
-
-    assert Money.Rounding.rounding_terms(chf, currency_digits: nil) == {:ok, {2, 1, :half_even}}
-
-    assert Money.Rounding.rounding_terms(chf, currency_digits: 6143, rounding_mode: :up) ==
-             {:ok, {6143, 1, :up}}
-
-    assert Money.Rounding.rounding_terms(chf, [:junk, rounding_mode: :floor, rounding_mode: :up]) ==
-             {:ok, {2, 1, :floor}}
-  end
-
-  test "rounding_terms/2 returns an error as data for anything it cannot use" do
-    {:ok, chf} = Money.Currency.currency_for_code(:CHF)
-
-    assert Money.Rounding.rounding_terms(chf, currency_digits: 6144) ==
-             {:error, {:invalid_digits, 6144}}
-
-    assert Money.Rounding.rounding_terms(chf, currency_digits: -1) ==
-             {:error, {:invalid_digits, -1}}
-
-    assert Money.Rounding.rounding_terms(chf, rounding_mode: nil) ==
-             {:error, {:invalid_rounding_mode, nil}}
-
-    assert Money.Rounding.rounding_terms(%{chf | cash_digits: nil}, currency_digits: :cash) ==
-             {:error, {:invalid_currency_digits, nil}}
-
-    assert Money.Rounding.rounding_terms(%{chf | cash_rounding: -5}, currency_digits: :cash) ==
-             {:error, {:invalid_increment, -5}}
-
-    assert Money.Rounding.rounding_terms(:CHF, []) == {:error, {:invalid_currency, :CHF}}
-
-    for options <- [:bogus, %{}, "options", nil] do
-      assert Money.Rounding.rounding_terms(chf, options) == {:ok, {2, 1, :half_even}}
+      assert Money.Rounding.round_decimal(amount, digits, increment, mode) ==
+               Localize.Currency.round(amount, code, options)
     end
-  end
-
-  test "every CLDR currency is shaped as rounding_terms/2 relies on" do
-    for code <- Localize.Currency.known_currency_codes() do
-      {:ok, currency} = Money.Currency.currency_for_code(code)
-      assert Money.Rounding.currency_shaped?(currency), "#{inspect(code)} is not shaped"
-
-      for digits <- [:iso, :accounting, :cash, 0, 6143],
-          mode <- [:down, :half_up, :half_even, :ceiling, :floor, :half_down, :up] do
-        assert {:ok, _terms} =
-                 Money.Rounding.rounding_terms(currency,
-                   currency_digits: digits,
-                   rounding_mode: mode
-                 )
-      end
-    end
-  end
-
-  test "a currency built with Money.Currency.new/2 is shaped" do
-    for {code, options} <- [
-          XRT1: [],
-          XRT2: [digits: 0],
-          XRT3: [round_nearest: 5],
-          XRT4: [cash_digits: 1, cash_round_nearest: 50]
-        ] do
-      {:ok, currency} = Money.Currency.new(code, [{:name, "Rounding test"} | options])
-      assert Money.Rounding.currency_shaped?(currency)
-      assert {:ok, _terms} = Money.Rounding.rounding_terms(currency, currency_digits: :cash)
-    end
-
-    refute Money.Rounding.currency_shaped?(:CHF)
   end
 end

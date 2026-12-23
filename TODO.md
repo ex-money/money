@@ -14,6 +14,8 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Done
 
+* [x] **Round with Localize** — `Money.round/2` uses `Localize.Currency.round/3`, and rounding, splitting and spreading default to the digits money is formatted with. 2026-12-24, for v6.6.0.
+
 * [x] **Format money ranges** — `Money.to_range_string/3`, with the currency written once where the locale puts it. Design in [plans/money_range.md](plans/money_range.md). 2026-12-22, for v6.6.0.
 
 * [x] **Accept `Decimal` portions in `Money.spread/3`** — alone or mixed with integers and floats. 2026-12-22, for v6.6.0.

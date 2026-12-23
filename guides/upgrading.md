@@ -2,7 +2,7 @@
 
 Most applications will see no change at all. Money 6.5.0 makes Money exact and deterministic at its edges: amounts that need more than one rounding, very wide amounts, negative amounts that are split, and input that is not a money. In ordinary use, adding, subtracting, multiplying, dividing, comparing, converting and formatting give the same results as Money 6.4.0.
 
-Money 6.6.0 corrects the billing days and credits of `Money.Subscription`. If you bill with it, read [Subscriptions](#subscriptions) before you upgrade. If you define your own currencies with a rounding increment, read [Custom currencies are checked](#custom-currencies-are-checked).
+Money 6.6.0 rounds to the digits that money is formatted with, which changes the result for some currencies. Read [Rounding and formatting agree](#rounding-and-formatting-agree) if you use one of them. It also corrects the billing days and credits of `Money.Subscription`. If you bill with it, read [Subscriptions](#subscriptions) before you upgrade. If you define your own currencies with a rounding increment, read [Custom currencies are checked](#custom-currencies-are-checked).
 
 This guide says what to expect, where a result is different, and how to check your own code.
 
@@ -13,6 +13,8 @@ Money 6.5.0 requires Localize 1.14 or later, where Money 6.4.0 accepted Localize
 ```bash
 mix deps.update ex_money localize
 ```
+
+Money 6.6.0 requires Localize 1.15 or later, which rounds and formats with the same digits.
 
 Money 6.6.0 checks for the optional `:digital_token` package when it is compiled, where earlier releases checked each time they ran. Upgrading compiles `ex_money`, so there is nothing to do now. If you add or remove `:digital_token` later, rebuild `ex_money` with `mix deps.clean ex_money --build`; [Digital tokens](readme.html#digital-tokens) in the README explains why.
 
@@ -88,6 +90,58 @@ iex> Money.spread(Money.new(:DKK, "1.749"), 3, currency_digits: :cash)
 ```
 
 Money 6.4.0 returned shares of DKK 1.00, 0.50 and 0.50, which add up to 2.00. Where a remainder is shared out, the share that receives it can differ from Money 6.4.0. Without cash rounding the shares are the same, except that a zero share of a negative amount is now `0` rather than `-0`.
+
+## Rounding and formatting agree
+
+Money 6.6.0 rounds with Localize, using the digits and the rounding increment that `Money.to_string/2` formats with. So a money that is rounded and then formatted is written as it is without rounding first, given the same options.
+
+### `round/2`, `split/3` and `spread/3` use CLDR digits
+
+CLDR and ISO 4217 give some currencies a different number of digits. Formatting used the CLDR digits, and rounding the ISO digits. Rounding now uses the CLDR digits too:
+
+```elixir
+iex> Money.round(Money.new(:IDR, "15000.75"))
+Money.new(:IDR, "15001")
+
+iex> Money.round(Money.new(:IDR, "15000.75"), currency_digits: :iso)
+Money.new(:IDR, "15000.75")
+
+iex> Money.split(Money.new(:IDR, 100), 3)
+{Money.new(:IDR, "33"), Money.new(:IDR, "1")}
+```
+
+Money 6.5.0 returned IDR 15000.75 for the first, and 33.33 with a remainder of 0.01 for the last. These currencies in current use are affected:
+
+* **No digits, where ISO 4217 has two** — `:AFN`, `:ALL`, `:COP`, `:HUF`, `:IDR`, `:IRR`, `:KPW`, `:LAK`, `:LBP`, `:MGA`, `:MMK`, `:SOS`, `:SYP` and `:YER`.
+
+* **No digits, where ISO 4217 has three** — `:IQD`.
+
+* **Two digits, where ISO 4217 has none** — the codes for metals, units of account and testing, such as `:XAU`, `:XDR` and `:XXX`.
+
+**If you store or charge amounts with ISO digits in one of these currencies, add `currency_digits: :iso`** to your calls of `Money.round/2`, `Money.split/3` and `Money.spread/3`. Credits computed by `Money.Subscription.change_plan/3` are rounded to the CLDR digits as well.
+
+> #### `to_integer_exp/2` and `from_integer/3` still default to ISO digits {: .warning}
+>
+> These two are not affected, and their default now differs from the rest of Money. An integer does not say how many of its digits are decimals, and payment services take that number from ISO 4217, so changing it would change the amounts you send. To send the amount that `Money.to_string/2` shows, call `Money.round/2` first.
+
+Their results are the same as before:
+
+```elixir
+iex> Money.to_integer_exp(Money.new(:IDR, 15000))
+{:IDR, 1500000, -2, Money.new(:IDR, "0")}
+```
+
+### The increment of a custom currency
+
+A custom currency's `:round_nearest` applies when `:currency_digits` is `:accounting`, which is the default. It no longer applies when you give `:iso` or a number of digits, which are rounded to the last digit.
+
+### Negative amounts that round to zero
+
+A negative amount that rounds to zero is formatted with its sign, whatever the digits of the currency. "-$0.00" was already written this way, and JPY -0.4 is now "-¥0" where it was "¥0".
+
+### Very small amounts
+
+`Money.round/2` returns an error for an amount with an exponent below -6176, where it gave zero.
 
 ## Subscriptions
 
@@ -364,6 +418,8 @@ Most applications need no change. These searches find the code that may:
 * **`==` or a pattern match on a computed `%Money{}`** — compare with `Money.equal?/2`, or round first.
 
 * **`current_interval_start_date(` and `next_interval_starts(`** — plans that started on the 29th, 30th or 31st have different dates, so check that no interval is billed twice.
+
+* **`Money.round(`, `split(` and `spread(` with no `:currency_digits`** — amounts in a currency listed under [Rounding and formatting agree](#rounding-and-formatting-agree) round to other digits.
 
 * **`round_nearest`** — an increment must be an integer in units of the last digit, or the currency is not registered.
 

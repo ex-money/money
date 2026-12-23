@@ -933,7 +933,7 @@ defmodule MoneyTest do
   end
 
   test "Money.round/2 returns an error for an invalid :rounding_mode" do
-    for mode <- [:sideways, nil, "half_up", 1] do
+    for mode <- [:sideways, "half_up", 1] do
       for options <- [[], [currency_digits: :cash]] do
         assert {:error, {ArgumentError, "Invalid :rounding_mode. Found " <> _}} =
                  Money.round(Money.new(:CHF, "1.234"), [{:rounding_mode, mode} | options])
@@ -981,17 +981,55 @@ defmodule MoneyTest do
   end
 
   test "Money.round/2 rounds amounts with extreme exponents without raising" do
-    tiny = %Money{currency: :USD, amount: Decimal.new(1, 7, -10_000_000)}
+    tiny = %Money{currency: :USD, amount: Decimal.new(1, 7, -6176)}
     assert Money.round(tiny) == Money.new(:USD, "0.00")
     assert Money.round(tiny, rounding_mode: :up) == Money.new(:USD, "0.01")
 
-    tiny_zero = %Money{currency: :USD, amount: Decimal.new(-1, 0, -10_000_000)}
+    tiny_zero = %Money{currency: :USD, amount: Decimal.new(-1, 0, -6176)}
     assert Money.round(tiny_zero).amount == Decimal.new(-1, 0, -2)
 
-    huge = %Money{currency: :USD, amount: Decimal.new(1, 7, 10_000_000)}
+    for exponent <- [-10_000_000, -6177, 6145, 10_000_000] do
+      beyond = %Money{currency: :USD, amount: Decimal.new(1, 7, exponent)}
 
-    assert {:error, {Money.InvalidAmountError, "Cannot round an amount with exponent " <> _}} =
-             Money.round(huge)
+      assert {:error, {Money.InvalidAmountError, "Cannot round an amount with exponent " <> _}} =
+               Money.round(beyond)
+    end
+
+    # The exponent is in range, but not with 6143 digits added to it.
+    wide = %Money{currency: :USD, amount: Decimal.new(1, 7, 6000)}
+
+    assert {:error, {Money.InvalidAmountError, _message}} =
+             Money.round(wide, currency_digits: 6143)
+  end
+
+  test "Money.round/2 returns an error for a malformed amount" do
+    for fields <- [[sign: 7], [coef: -15], [coef: 1.5], [coef: nil], [exp: nil]] do
+      amount = struct(Decimal.new("1.5"), fields)
+
+      assert {:error, {Money.InvalidAmountError, "Cannot round amount " <> _}} =
+               Money.round(%Money{currency: :USD, amount: amount})
+    end
+  end
+
+  test "Money.round/2 rounds to the CLDR digits by default" do
+    assert Money.round(Money.new(:IRR, "1.5")) == Money.new(:IRR, "2")
+    assert Money.round(Money.new(:IRR, "1.5"), currency_digits: nil) == Money.new(:IRR, "2")
+    assert Money.round(Money.new(:IRR, "1.5"), currency_digits: :iso) == Money.new(:IRR, "1.50")
+    assert Money.round(Money.new(:USD, "1.5"), rounding_mode: nil) == Money.new(:USD, "1.50")
+
+    assert Money.split(Money.new(:IRR, 10), 3) == {Money.new(:IRR, 3), Money.new(:IRR, 1)}
+
+    assert Money.spread(Money.new(:IRR, 10), 3) ==
+             [Money.new(:IRR, 3), Money.new(:IRR, 4), Money.new(:IRR, 3)]
+  end
+
+  test "Money.round/2 keeps the sign of a negative amount that rounds to zero" do
+    rounded = Money.round(Money.new(:USD, "-0.004"))
+
+    assert rounded == Money.new(:USD, "-0.00")
+    assert Money.zero?(rounded)
+    assert Money.equal?(rounded, Money.new(:USD, 0))
+    assert Money.to_string(rounded) == {:ok, "-$0.00"}
   end
 
   # Rounding uses integers alone, so the caller's precision and traps
@@ -1356,7 +1394,58 @@ defmodule MoneyTest do
     assert Phoenix.HTML.Safe.to_iodata(Money.new(:USD, 100)) == "$100.00"
   end
 
+  # Integers sent to a service are counted in ISO digits, whatever the
+  # digits that `Money.round/2` rounds to.
+  test "to_integer_exp/2 and from_integer/3 default to ISO digits and reverse each other" do
+    for code <- [:USD, :JPY, :KWD, :IRR, :COP, :IQD], options <- [[], [currency_digits: nil]] do
+      money = Money.new(code, 1234)
+      {:ok, {digits, 1}} = Localize.Currency.rounding_terms(code, currency_digits: :iso)
+
+      assert {^code, integer, exponent, _remainder} = Money.to_integer_exp(money, options)
+      assert exponent == -digits
+      assert Money.equal?(Money.from_integer(integer, code, options), money)
+    end
+  end
+
   describe "Money.to_string/2 with :currency_digits" do
+    # Every known currency, and custom ones with an increment, as
+    # accounting, cash and ISO digits, as an integer, and by default.
+    test "formats a rounded money as the money it was rounded from" do
+      {:ok, _currency} =
+        Money.Currency.new(:XAG1, name: "Agree 1", digits: 2, round_nearest: 5)
+
+      {:ok, _currency} =
+        Money.Currency.new(:XAG2, name: "Agree 2", digits: 3, cash_digits: 1, round_nearest: 25)
+
+      amounts = ~w(0 0.004 -0.004 0.05 0.125 -0.5 1.005 2.5 -2.675 7.123 19.99 1234.5678 -999.995)
+      choices = [[], [currency_digits: nil]] ++ digit_choices()
+
+      failures =
+        [:XAG1, :XAG2 | Localize.Currency.known_currency_codes()]
+        |> Task.async_stream(&disagreements(&1, amounts, choices), timeout: 60_000)
+        |> Enum.flat_map(fn {:ok, disagreements} -> disagreements end)
+
+      assert Enum.take(failures, 10) == []
+    end
+
+    defp digit_choices do
+      for choice <- [:accounting, :cash, :iso, 0, 1, 3] do
+        [currency_digits: choice]
+      end
+    end
+
+    defp disagreements(code, amounts, choices) do
+      for amount <- amounts,
+          options <- choices,
+          money = Money.new(code, amount),
+          format_options = [{:locale, :en} | options],
+          direct = Money.to_string(money, format_options),
+          rounded = money |> Money.round(options) |> Money.to_string(format_options),
+          not match?({:ok, _string}, direct) or direct != rounded do
+        {code, amount, options, direct, rounded}
+      end
+    end
+
     test "formats with an integer number of digits, stored or given" do
       assert Money.to_string(Money.new(:USD, "1.234", currency_digits: 3)) == {:ok, "$1.234"}
       assert Money.to_string(Money.new(:USD, "1.234"), currency_digits: 3) == {:ok, "$1.234"}
@@ -1368,16 +1457,21 @@ defmodule MoneyTest do
       assert Money.to_string(stored, currency_digits: :accounting) == {:ok, "$1.23"}
     end
 
+    test "keeps the digits of an explicit number pattern" do
+      money = Money.new(:JPY, "1.5")
+      assert Money.to_string(money, format: "0.00", currency_digits: 0) == {:ok, "1.50"}
+    end
+
     test "formats the digits Money.round/2 rounds to, for ties as well" do
       for code <- [:USD, :JPY, :KWD, :CHF],
           digits <- 0..5,
           amount <- ["0.5", "2.5", "1.25", "-1.235", "0.00005", "1234.56785"] do
         money = Money.new(code, amount)
         rounded = Money.round(money, currency_digits: digits)
-        options = [locale: :en, currency_symbol: :none, format: "0.00", currency_digits: digits]
+        options = [locale: :en, currency_symbol: :none, currency_digits: digits]
 
         assert {:ok, formatted} = Money.to_string(money, options)
-        assert Decimal.equal?(Decimal.new(formatted), rounded.amount)
+        assert Decimal.new(String.replace(formatted, ",", "")) == rounded.amount
       end
     end
 
@@ -1386,23 +1480,20 @@ defmodule MoneyTest do
 
       assert Money.to_string(money, fractional_digits: 1) == {:ok, "$1.2"}
       assert Money.to_string(money, max_fractional_digits: 1) == {:ok, "$1.2"}
-      assert Money.to_string(money, min_fractional_digits: 4) == {:ok, "$1.2340"}
+      assert Money.to_string(money, min_fractional_digits: 5) == {:ok, "$1.23450"}
       assert Money.to_string(money, fractional_digits: nil) == {:ok, "$1.234"}
 
       whole = Money.new(:USD, 5, currency_digits: 3)
       assert Money.to_string(whole, no_fraction_if_integer: true) == {:ok, "$5"}
     end
 
-    # Localize 1.14.5 returns an error for these, where earlier versions
-    # ignore them, so the result is compared with what Localize gives.
-    test "leaves any other value to Localize" do
-      amount = Decimal.new("1.234")
-
+    test "returns an error for any other value, stored or given" do
       for value <- [:bogus, "iso", -1, 6144, 1.5] do
-        expected = Localize.Number.to_string(amount, currency: :USD, currency_digits: value)
+        stored = Money.new(:USD, "1.234", currency_digits: value)
+        given = Money.to_string(Money.new(:USD, "1.234"), currency_digits: value)
 
-        assert Money.to_string(Money.new(:USD, amount), currency_digits: value) == expected
-        assert Money.to_string(Money.new(:USD, amount, currency_digits: value)) == expected
+        assert {:error, %Localize.InvalidValueError{value: ^value}} = Money.to_string(stored)
+        assert {:error, %Localize.InvalidValueError{value: ^value}} = given
       end
 
       assert Money.to_string(Money.new(:DKK, "1.30"), currency_digits: :cash) ==

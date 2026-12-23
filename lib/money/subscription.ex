@@ -1146,8 +1146,9 @@ defmodule Money.Subscription do
   # mode, with the messages of `Money.round/2`.
   defp rounding_terms(price, options) do
     with %Money{currency: code} <- Money.round(price, options),
-         {:ok, currency} <- Money.Currency.currency_for_code(code) do
-      Money.Rounding.rounding_terms(currency, options)
+         {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, {digits, increment}} <- Localize.Currency.rounding_terms(currency) do
+      {:ok, {digits, increment, options[:rounding_mode]}}
     end
   end
 

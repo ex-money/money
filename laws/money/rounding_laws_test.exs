@@ -212,21 +212,6 @@ defmodule Money.RoundingLawsTest do
     false
   end
 
-  # R1 over options: usable rounding terms, or an error that names its
-  # reason.
-  def terms_or_reason?({:ok, {digits, increment, mode}}) do
-    is_integer(digits) and digits >= 0 and digits <= 6143 and is_integer(increment) and
-      increment > 0 and mode?(mode)
-  end
-
-  def terms_or_reason?({:error, {reason, _value}}) when is_atom(reason) do
-    true
-  end
-
-  def terms_or_reason?(_result) do
-    false
-  end
-
   # A2: a money of any currency, amount and format options.
   def money(currency, amount, format_options) do
     %Money{currency: currency, amount: amount, format_options: format_options}
@@ -247,21 +232,6 @@ defmodule Money.RoundingLawsTest do
       {:ok, negated} -> Arithmetic.negate_money(negated)
       error -> error
     end
-  end
-
-  # R1 over options: a valid `:currency_digits` choice.
-  def choice?(choice) do
-    choice in [:iso, :accounting, :cash, nil] or
-      (is_integer(choice) and choice >= 0 and choice <= 6143)
-  end
-
-  # R1 over options: rounding terms, not an error.
-  def succeeded?({:ok, {_digits, _increment, _mode}}) do
-    true
-  end
-
-  def succeeded?(_result) do
-    false
   end
 
   # R1: a finite decimal, as `round_decimal/4` reads one.
@@ -1041,52 +1011,6 @@ defmodule Money.RoundingLawsTest do
           rename_i name
           simp at hv
           simp [hv]
-      """
-
-    # R1 over options: whatever the currency and the options, the
-    # rounding terms are usable ones or an error, never an exception.
-    law rounding_terms_total(currency, options),
-      ensures: terms_or_reason?(Rounding.rounding_terms(currency, options)),
-      proof: ~LEAN"""
-      obtain ⟨choice, chosen⟩ := option_ok options (.atom "currency_digits") (.atom "iso")
-      obtain ⟨mode, moded⟩ := option_ok options (.atom "rounding_mode") (.atom "half_even")
-      rcases currency_digits_out currency choice with ⟨n, low, high, digits⟩ | ⟨a, v, digits⟩
-      · rcases currency_increment_out currency choice with ⟨i, positive, increment⟩ | ⟨a, v, increment⟩
-        · by_cases known : mode = .atom "down" ∨ mode = .atom "half_up" ∨
-              mode = .atom "half_even" ∨ mode = .atom "ceiling" ∨ mode = .atom "floor" ∨
-              mode = .atom "half_down" ∨ mode = .atom "up"
-          · rcases known with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-              simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, moded,
-                digits, increment, «terms_or_reason?/1», «mode?/1», low, high, positive]
-          · simp only [not_or] at known
-            obtain ⟨k1, k2, k3, k4, k5, k6, k7⟩ := known
-            simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, moded,
-              digits, increment, «terms_or_reason?/1», k1, k2, k3, k4, k5, k6, k7]
-        · simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, digits,
-            increment, «terms_or_reason?/1»]
-      · simp [«rounding_terms_total:ensures/2», Rounding.«rounding_terms/2», chosen, digits,
-          «terms_or_reason?/1»]
-      """
-
-    # R1 over options: a well-formed currency with a valid digits choice
-    # and rounding mode always gives rounding terms.
-    law rounding_terms_succeeds(currency, choice, mode),
-      requires: Rounding.currency_shaped?(currency) and choice?(choice) and mode?(mode),
-      ensures:
-        succeeded?(Rounding.rounding_terms(currency, currency_digits: choice, rounding_mode: mode)),
-      proof: ~LEAN"""
-      simp only [«rounding_terms_succeeds:requires/3», Lynx.Term.true,
-        Lynx.Except.andAlso_eq_true] at requires
-      obtain ⟨⟨shaped, chosen⟩, moded⟩ := requires
-      obtain ⟨entries, rfl, struct, digits, cash, iso, rounding, cashRounding⟩ :=
-        shaped_map currency shaped
-      obtain ⟨n, hn⟩ := shaped_digits entries choice struct digits cash iso (choice_valid choice chosen)
-      obtain ⟨i, positive, hi⟩ := shaped_increment entries choice struct rounding cashRounding
-      have different : Erlang.erlang.«=:=/2» (.atom "rounding_mode") (.atom "currency_digits") =
-          .ok (.atom "false") := by rfl
-      rcases mode_valid mode moded with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-        simp [«rounding_terms_succeeds:ensures/3», Rounding.«rounding_terms/2», Rounding.«option/3»,
-          hn, hi, different, «succeeded?/1»]
       """
 
     law round_decimal_chooses_neighbour(sign, coef, exp, digits, increment, mode),
