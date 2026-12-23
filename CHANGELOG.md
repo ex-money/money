@@ -36,6 +36,8 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * `Money.ExchangeRates.Retriever.reconfigure/2` cancels the scheduled retrieval of the latest rates. A retriever reconfigured to `retrieve_every: :never` no longer crashes when the old timer fires, and one given a new interval no longer retrieves on both. Thanks to @etareduction for #214.
 
+* `Money.to_string/2` with `currency_digits: :cash` formats a custom currency that has no cash increment, where it raised `ArithmeticError`. `Money.Currency.new/2` sets its `:cash_rounding` to `0`, not `nil`.
+
 ### Enhancements
 
 * `Money.to_range_string/3` and `Money.to_range_string!/3` format a range of money with the currency written once, as in "$20.00–40.00" and "20,00–40,00 €". Options are those of `Money.to_string/2` except `:wrapper`, and `:approximate`.

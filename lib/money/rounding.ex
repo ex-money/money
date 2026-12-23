@@ -810,10 +810,8 @@ defmodule Money.Rounding do
 
   @doc false
   # The increment a currency rounds to, in units of its last digit: its
-  # cash rounding for `:cash` and its rounding otherwise. A currency
-  # defined with `Money.Currency.new/2` and no `:cash_round_nearest` or
-  # `:round_nearest` has a `nil` increment, and one with neither has `0`:
-  # both round to the last digit.
+  # cash rounding for `:cash` and its rounding otherwise. An increment of
+  # `0`, as most currencies have, or `nil` rounds to the last digit.
   @spec currency_increment(term(), term()) ::
           {:ok, pos_integer()}
           | {:error, {:invalid_currency, term()} | {:invalid_increment, term()}}

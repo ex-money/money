@@ -1039,6 +1039,13 @@ defmodule Money do
   * `:no_fraction_if_integer` is a boolean which, if `true`, will set `:fractional_digits`
     to `0` if the money value is an integer value.
 
+  * `:currency_digits` is `:accounting` (the default) to format with the
+    decimal digits CLDR defines for the currency, `:cash` to format with its
+    cash digits and round to its cash increment, or `:iso` to format with its
+    ISO 4217 digits. The default differs from that of `Money.round/2`, which
+    is `:iso`, and an integer is not a valid value: use `:fractional_digits`
+    to format with a given number of digits.
+
   * Any other options are passed to `Localize.Number.to_string/2`.
 
   ### Examples
@@ -1057,6 +1064,9 @@ defmodule Money do
 
       iex> Money.to_string Money.new(:THB, 1234, fractional_digits: 4)
       {:ok, "THB 1,234.0000"}
+
+      iex> Money.to_string Money.new(:DKK, "1.30"), currency_digits: :cash
+      {:ok, "DKK 1.50"}
 
       iex> Money.to_string Money.new(:USD, 1234), format: :long
       {:ok, "1,234.00 US dollars"}
@@ -3042,8 +3052,7 @@ defmodule Money do
 
   ### Options
 
-  * `:currency_digits` and `:cash` choose the rounding unit, as for
-    `Money.round/2`.
+  * `:currency_digits` chooses the rounding unit, as for `Money.round/2`.
 
   * `:rounding_mode` is checked as for `Money.round/2` but does not
     change the result: the share is always truncated towards zero.
@@ -3400,10 +3409,12 @@ defmodule Money do
     `:half_down` or `:up`, as in `Decimal.Context`. The default is
     `:half_even` which is also known as "banker's rounding".
 
-  * `:currency_digits` which determines the rounding increment.
-    The valid options are `:cash`, `:accounting` and `:iso` or
-    an integer number of digits from `0` to `6143`. The default
-    is `:iso`.
+  * `:currency_digits` which determines the digits and the increment
+    to round to. The valid options are `:iso` for the ISO 4217 digits,
+    or CLDR's digits for a currency that ISO 4217 does not list,
+    `:accounting` for CLDR's digits, `:cash` for CLDR's cash digits
+    and cash increment, or an integer number of digits from `0` to
+    `6143`. The default is `:iso`.
 
   ### Notes
 
@@ -4173,7 +4184,8 @@ defmodule Money do
     by the `integer`. The valid options are `:cash`, `:accounting`,
     `:iso` or a non-negative integer. The default is `:iso` which uses the
     [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217) definition of
-    currency digits.
+    currency digits, or the CLDR definition for a currency that ISO 4217
+    does not list.
 
   All other options are passed to `Money.new/3`.
 

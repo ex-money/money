@@ -260,6 +260,14 @@ defmodule Money.CustomCurrencyTest do
 
       assert currency.cash_rounding == 10
     end
+
+    test ":cash_rounding defaults to the :round_nearest increment, or 0" do
+      {:ok, currency} = Money.Currency.new(:XCRN, name: "CashRoundNearest", round_nearest: 25)
+      assert currency.cash_rounding == 25
+
+      {:ok, currency} = Money.Currency.new(:XCRZ, name: "CashRoundZero")
+      assert currency.cash_rounding == 0
+    end
   end
 
   # ── Digits and increments ─────────────────────────────────────
@@ -420,6 +428,22 @@ defmodule Money.CustomCurrencyTest do
 
       assert Money.round(Money.new(:XRN4, "123.456"), currency_digits: :cash) ==
                Money.new(:XRN4, "123.46")
+    end
+
+    test "Money.to_string/2 with :cash formats what Money.round/2 with :cash gives" do
+      ensure_currency(:XCF1, name: "CashFormat1", digits: 2)
+      ensure_currency(:XCF2, name: "CashFormat2", digits: 0)
+      ensure_currency(:XCF3, name: "CashFormat3", digits: 2, round_nearest: 5)
+      ensure_currency(:XCF4, name: "CashFormat4", digits: 3, cash_digits: 1)
+
+      for {code, expected} <- [XCF1: "123.46", XCF2: "123", XCF3: "123.45", XCF4: "123.5"] do
+        money = Money.new(code, "123.456")
+        options = [locale: :en, currency_symbol: :none, currency_digits: :cash]
+
+        assert Money.round(money, currency_digits: :cash) == Money.new(code, expected)
+        assert Money.to_string(money, options) == {:ok, expected}
+        assert {:ok, _range} = Money.to_range_string(money, Money.new(code, 200), options)
+      end
     end
 
     test "Money.split/2 respects the custom :digits" do

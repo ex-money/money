@@ -120,7 +120,7 @@ defmodule Money.Currency do
         digits: 0,
         rounding: 0,
         cash_digits: 0,
-        cash_rounding: nil,
+        cash_rounding: 0,
         iso_digits: 0,
         decimal_separator: nil,
         grouping_separator: nil,
@@ -506,7 +506,7 @@ defmodule Money.Currency do
       digits: digits,
       rounding: options[:round_nearest] || 0,
       cash_digits: options[:cash_digits] || digits,
-      cash_rounding: options[:cash_round_nearest] || options[:round_nearest],
+      cash_rounding: options[:cash_round_nearest] || options[:round_nearest] || 0,
       iso_digits: digits,
       tender: options[:tender] || false,
       count: options[:count] || %{other: name}
