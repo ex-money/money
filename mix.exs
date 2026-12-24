@@ -127,7 +127,7 @@ defmodule Money.Mixfile do
 
   defp deps do
     [
-      {:localize, path: "../../localize/localize", override: true},
+      {:localize, "~> 1.15"},
       {:digital_token, "~> 2.0", optional: true},
       {:decimal, "~> 3.1"},
       {:phoenix_html, "~> 2.0 or ~> 3.0 or ~> 4.0", optional: true},
