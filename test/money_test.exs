@@ -1407,6 +1407,63 @@ defmodule MoneyTest do
     end
   end
 
+  # Only a missing or `nil` choice takes a function's default digits.
+  test "an invalid :currency_digits is an error, false included" do
+    money = Money.new(:CHF, "1.23")
+
+    for digits <- [false, true, -1, :bad, "2"] do
+      options = [currency_digits: digits]
+
+      results = [
+        Money.round(money, options),
+        Money.split(money, 3, options),
+        Money.spread(money, [1, 2], options),
+        Money.to_integer_exp(money, options),
+        Money.from_integer(123, :CHF, options)
+      ]
+
+      for result <- results do
+        assert {:error, {Money.InvalidDigitsError, message}} = result
+        assert message =~ inspect(digits)
+      end
+
+      assert {:error, _exception} = Money.to_string(money, options)
+    end
+  end
+
+  test "an invalid :rounding_mode is an error, false included" do
+    money = Money.new(:CHF, "1.235")
+
+    for mode <- [false, true, :bad, "up", 1] do
+      options = [rounding_mode: mode]
+      message = "Invalid :rounding_mode. Found #{inspect(mode)}"
+
+      results = [
+        Money.round(money, options),
+        Money.split(money, 3, options),
+        Money.spread(money, [1, 2], options),
+        Money.to_integer_exp(money, options)
+      ]
+
+      for result <- results do
+        assert result == {:error, {ArgumentError, message}}
+      end
+
+      assert {:error, _exception} = Money.to_string(money, options)
+    end
+  end
+
+  test "a nil :rounding_mode is the default" do
+    money = Money.new(:CHF, "1.235")
+    options = [rounding_mode: nil]
+
+    assert Money.round(money, options) == Money.round(money)
+    assert Money.split(money, 3, options) == Money.split(money, 3)
+    assert Money.spread(money, [1, 2], options) == Money.spread(money, [1, 2])
+    assert Money.to_integer_exp(money, options) == Money.to_integer_exp(money)
+    assert Money.to_string(money, options) == Money.to_string(money)
+  end
+
   describe "Money.to_string/2 with :currency_digits" do
     # Every known currency, and custom ones with an increment, as
     # accounting, cash and ISO digits, as an integer, and by default.

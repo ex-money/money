@@ -26,6 +26,10 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * `Money.spread/3` with `rounding_mode: :half_up` or `:up` no longer gives a portion of zero a share, or a portion a share of the opposite sign. So USD 0.01 across `[1, 0, 1]` has no share of -0.01. Thanks to @shahryarjb for #216.
 
+* `currency_digits: false` returns an error from every function that takes the option, `Money.to_integer_exp/2` and `Money.from_integer/3` included, where it meant the default. Only `nil`, or leaving the option out, does.
+
+* `rounding_mode: false` returns an error from `Money.round/2`, `Money.split/3`, `Money.spread/3` and `Money.to_integer_exp/2`, as it does from `Money.to_string/2`, where it meant `:half_even`.
+
 * `Money.Subscription.change_plan/3` measures the credit over the days of the current interval, where it used the length of an interval starting on the change date. So 15 of the 31 days from January 15th left on a USD 31 plan credit 15.00 where they credited 16.61.
 
 * `Money.Subscription.change_plan/3` rounds the credit once and computes the credit days from its exact value through the new `Money.Proration`, whatever the caller's `Decimal.Context`. So 3 of 30 days left at USD 35 credit 3.50 (was 3.51), or 3 days of the same plan (was 4).

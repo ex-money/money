@@ -3541,13 +3541,12 @@ defmodule Money do
     end
   end
 
+  # Only `nil`, or leaving the option out, means the default.
   defp rounding_mode(options) do
-    rounding_mode = options[:rounding_mode] || @default_rounding_mode
-
-    if rounding_mode in @rounding_modes do
-      {:ok, rounding_mode}
-    else
-      {:error, invalid_rounding_mode_error(rounding_mode)}
+    case Keyword.get(options, :rounding_mode) do
+      nil -> {:ok, @default_rounding_mode}
+      mode when mode in @rounding_modes -> {:ok, mode}
+      other -> {:error, invalid_rounding_mode_error(other)}
     end
   end
 
@@ -3562,7 +3561,8 @@ defmodule Money do
   defp round_amount(%Decimal{sign: sign, coef: coef, exp: exp} = amount, code, options)
        when sign in [1, -1] and is_integer(exp) and
               ((is_integer(coef) and coef >= 0) or coef in [:NaN, :inf]) do
-    with {:ok, currency} <- Money.Currency.currency_for_code(code) do
+    with {:ok, currency} <- Money.Currency.currency_for_code(code),
+         {:ok, _rounding_mode} <- rounding_mode(options) do
       case Localize.Currency.round(amount, currency, options) do
         {:ok, %Decimal{coef: :inf}} -> {:error, rounding_error(:infinite_amount, amount)}
         {:ok, rounded} -> {:ok, rounded}
@@ -4248,7 +4248,11 @@ defmodule Money do
   # Services that take money as an integer count it in ISO 4217 digits, so
   # `to_integer_exp/2` and `from_integer/3` default to those digits.
   defp default_to_iso_digits(options) do
-    Keyword.put(options, :currency_digits, options[:currency_digits] || :iso)
+    if is_nil(options[:currency_digits]) do
+      Keyword.put(options, :currency_digits, :iso)
+    else
+      options
+    end
   end
 
   defp integer_exp_amount(amount, digits, increment, rounding_mode) do
