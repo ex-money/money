@@ -4,7 +4,7 @@ Functional work on ex_money. Designs live in `plans/`; what shipped is in the CH
 
 ## Blocked
 
-* [ ] **Merge PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback, then its CHANGELOG entry and the 6.6.0 release. Blocked on the author's changes: a separate store for period rates, validation of the `DateTime`, periods computed in the caller with a maximum, and `{:error, reason}` in the callback's spec.
+* [ ] **Merge PR #213** — historic rates for a `DateTime` through an optional `historic_rates_period/2` callback, then its CHANGELOG entry, for the release after 6.6.0. Blocked on the author's changes: a separate store for period rates, validation of the `DateTime`, periods computed in the caller with a maximum, and `{:error, reason}` in the callback's spec.
 
 ## Deferred
 

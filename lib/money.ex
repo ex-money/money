@@ -3198,8 +3198,9 @@ defmodule Money do
   Everything is computed exactly, with integers, so an amount or a portion of
   any width is spread as evenly as one of a few digits. Number portions are
   read as decimals: a `t:Decimal.t/0` as it is, and a float as its shortest
-  decimal form, so `0.1` is one tenth. A digital token is not rounded: its shares are the quotients to 34
-  significant digits, and the first share takes what is left.
+  decimal form, so `0.1` is one tenth. A digital token is not rounded: its
+  shares are the quotients to 34 significant digits, and the first share
+  takes what is left.
 
   ### Options
 

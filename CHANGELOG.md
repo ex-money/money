@@ -4,7 +4,7 @@
 
 ## Money v6.6.0
 
-This is the changelog for Money v6.6.0 released on December 22nd, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
+This is the changelog for Money v6.6.0 released on December 24th, 2026. For older changelogs please consult the release tag on [GitHub](https://github.com/ex-money/money/tags)
 
 The billing days and credits of `Money.Subscription` can differ from earlier releases. The [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html#subscriptions) shows how and what to check in your code.
 
@@ -26,9 +26,9 @@ The billing days and credits of `Money.Subscription` can differ from earlier rel
 
 * `Money.spread/3` with `rounding_mode: :half_up` or `:up` no longer gives a portion of zero a share, or a portion a share of the opposite sign. So USD 0.01 across `[1, 0, 1]` has no share of -0.01. Thanks to @shahryarjb for #216.
 
-* `currency_digits: false` returns an error from every function that takes the option, `Money.to_integer_exp/2` and `Money.from_integer/3` included, where it meant the default. Only `nil`, or leaving the option out, does.
+* `Money.to_string/2` with `currency_digits: :iso` formats with the ISO 4217 digits, where USD 19.99 was "$20.00" and a currency that ISO 4217 does not list raised `ArithmeticError`.
 
-* `rounding_mode: false` returns an error from `Money.round/2`, `Money.split/3`, `Money.spread/3` and `Money.to_integer_exp/2`, as it does from `Money.to_string/2`, where it meant `:half_even`.
+* `rounding_mode: nil` is the default, `:half_even`, in `Money.round/2`, `Money.split/3`, `Money.spread/3` and `Money.to_integer_exp/2`, as it is in `Money.to_string/2`, where it was an error.
 
 * `Money.Subscription.change_plan/3` measures the credit over the days of the current interval, where it used the length of an interval starting on the change date. So 15 of the 31 days from January 15th left on a USD 31 plan credit 15.00 where they credited 16.61.
 

@@ -41,7 +41,7 @@ How is this opinion expressed?
 
 ## Upgrading from 6.4.0
 
-Most applications see no change. Cash rounding, `Money.put_fraction/2`, `Money.split/3` of a negative amount, invalid arguments, and the billing days and credits of `Money.Subscription` behave differently; the [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html) shows what to expect and how to check your code.
+Most applications see no change. The digits that `Money.round/2`, `Money.split/3` and `Money.spread/3` round to in some currencies, cash rounding, `Money.put_fraction/2`, `Money.split/3` of a negative amount, invalid arguments, and the billing days and credits of `Money.Subscription` behave differently; the [upgrading guide](https://hexdocs.pm/ex_money/upgrading.html) shows what to expect and how to check your code.
 
 ## Migration from 5.x to 6.0
 
@@ -245,7 +245,6 @@ config :ex_money,
   log_failure: :warning,
   log_info: :info,
   log_success: nil,
-  json_library: Jason,
   exclude_protocol_implementations: []
 ```
 
@@ -276,28 +275,24 @@ config :ex_money,
 
 * `log_info` defines the log level at which service startup messages are logged.  The default is `info`.
 
-* `:json_library` determines which json library to be used for decoding. Two common options are `Jason` and `Poison`. The default is `:json` (built into OTP).
-
 * `:exclude_protocol_implementations` is a protocol module, or list of protocol modules, that will not be defined by `ex_money`. The default is `[]`. The protocol implementations influenced by this option are `Jason.Encoder`, `JSON.Encoder` and `Phoenix.HTML.Safe`.
 
 * `:custom_currencies` is a list of `{currency_code, options}` tuples defining custom and private currencies to register automatically at application start. Each `options` keyword list is the same as that accepted by `Money.Currency.new/2`. The default is `[]`. See [Registering currencies at application start](#registering-currencies-at-application-start).
 
-### JSON library configuration
+### JSON
 
-Note that `ex_money` does not define a json library dependency and therefore it is the users responsibility to configure the required json library as a dependency in the application's `mix.exs`.
+`ex_money` decodes exchange rates with the `:json` module that is built into OTP 27 and later, so there is no JSON library to configure. On OTP 26, add the [json_polyfill](https://hex.pm/packages/json_polyfill) package, which provides that module and which Localize needs as well:
 
-The recommended library is [jason](https://hex.pm/packages/jason) on Elixir versions prior to 1.18 which would be configured as:
 ```elixir
-  defp deps do
-    [
-      {:jason, "~> 1.0"},
-      ...
-    ]
-  end
+def deps do
+  [
+    {:ex_money, "~> 6.6"},
+    {:json_polyfill, "~> 0.2 or ~> 1.0"}
+  ]
+end
 ```
-For Elixir version 1.18 or later, no JSON library need be configured since the built-in `JSON` module can be used automatically. For earlier Elixir versions that are running on OTP 27 or later, the built-in OTP module `:json` will be used automatically.
 
-In most cases no JSON library configuration is required since the built-in OTP `:json` module is used by default. For Elixir versions prior to 1.18, configure `Jason` as the json library.
+A money is encoded by the `JSON` module of Elixir 1.18 and later, and by [jason](https://hex.pm/packages/jason) in an application that has it as a dependency.
 
 ### Configuring locales to support localised formatting
 
@@ -919,7 +914,7 @@ The [github gist](https://gist.github.com/rgs/6509585) gives a good summary of t
 
 **6. Prices can't have more precision than the smaller sub-unit of the currency. (e.g. gas prices)**
 
-All `Money` calculations are done with decimal arithmetic to the maxium precision of 28 decimal digits.
+All `Money` calculations are done with decimal arithmetic. Addition, subtraction and multiplication are exact, and division is rounded to 34 significant digits.
 
 **7. For any currency you can have a price of 1. (ZWL)**
 
@@ -993,7 +988,7 @@ Grouping is done according the CLDR definitions.  For many languages the groupin
 
 **25. Prices at a single company will never range from five digits before the decimal to five digits after.**
 
-`Money`'s default precision is 28 decimal digits.  All arithmetic is done using arbitrary precision decimal arithemetic.  No round is performed unless either explicitly requested or a money value is formatted for output.  When formatting rounding is applied according the locale-specific rules.
+Addition, subtraction and multiplication are exact for any amount, and division is rounded to 34 significant digits. No other rounding is performed unless either explicitly requested or a money value is formatted for output.  When formatting rounding is applied according the locale-specific rules.
 
 **26. Prices contains only digits and punctuation. (Germans can write 12,- €)**
 
